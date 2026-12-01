@@ -20,7 +20,7 @@ Secure REST API bridge for the [Unity](https://github.com/bleedingdeacons/unity)
 
 ## Features
 
-- **API Key Authentication** — cryptographically secure keys using Argon2id hashing; plain-text key shown once at creation
+- **API Key Authentication** — cryptographically secure keys using Argon2id hashing; plain-text key shown once at creation. The key format, hashing and fixed-cost verification come from the suite's **Warden** library (`bleedingdeacons/warden`, shipped in `vendor/`), shared with Promises and Sentinel; each request's permission is checked once through Warden's `OncePerRequest`, although WordPress asks again when it builds the `Allow` header
 - **Granular Permissions** — scope each key to specific resources and actions (`groups:read`, `members:write`, `intergroup-meetings:write`, `*`, etc.)
 - **Rate Limiting** — configurable per-key hourly limits with sliding-window enforcement and standard `X-RateLimit-*` headers
 - **IP Whitelisting** — optionally restrict keys to specific IPv4/IPv6 addresses or CIDR ranges
@@ -349,7 +349,7 @@ integrity/
 │   ├── Admin/SettingsPage.php # WP-admin UI
 │   ├── Api/RestController.php # All REST route handlers
 │   └── Auth/
-│       ├── ApiKeyManager.php  # Key creation, validation, Argon2id
+│       ├── ApiKeyManager.php  # Key table, permissions, expiry, IP allowlist (key itself: Warden)
 │       ├── AuditLogger.php    # Request logging
 │       └── RateLimiter.php    # Sliding-window rate limiting
 ├── assets/

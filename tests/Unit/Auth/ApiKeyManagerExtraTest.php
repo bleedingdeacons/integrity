@@ -139,7 +139,8 @@ describe('validateKey', function () {
 
     it('still runs the full verify loop for a well-formed but unknown key', function () {
         // The structural gate must not become a shortcut for well-formed
-        // candidates: that is the timing oracle dummyHash() exists to close.
+        // candidates: that is the timing oracle Warden's KeyVerifier pads
+        // every check to a fixed cost to close.
         $wpdb = apiKeyExtraWpdb();
         $wpdb->shouldReceive('get_results')->once()->andReturn([]);
 
@@ -155,6 +156,39 @@ describe('validateKey', function () {
         $result = $this->manager->validateKey($key);
         expect($result)->toBeArray()
             ->and($result['permissions'])->toBe(['members:read']);
+    });
+
+    it('still validates a key hashed before Warden', function () {
+        // Exactly what hashKey() did before the key code moved to Warden.
+        // Every row already in the table was hashed this way, including the
+        // live client's on production.
+        $key = 'int_' . str_repeat('9', 64);
+        $legacy = password_hash($key, PASSWORD_ARGON2ID, ['memory_cost' => 65536, 'time_cost' => 4, 'threads' => 1]);
+
+        $wpdb = apiKeyExtraWpdb();
+        $wpdb->shouldReceive('get_results')->andReturn([apiKeyExtraRow($this->manager, $key, ['api_key_hash' => $legacy])]);
+        $wpdb->shouldReceive('update')->once()->andReturn(1);
+
+        expect($this->manager->validateKey($key))->toBeArray()
+            ->and($this->manager->verifyKey($key, $legacy))->toBeTrue();
+    });
+
+    it('finds the matching row among several sharing a prefix', function () {
+        $key = 'int_' . str_repeat('b', 64);
+        $other = 'int_bbbb' . str_repeat('0', 60);
+
+        $wpdb = apiKeyExtraWpdb();
+        $wpdb->shouldReceive('get_results')->andReturn([
+            apiKeyExtraRow($this->manager, $other, ['id' => 7]),
+            apiKeyExtraRow($this->manager, $key, ['id' => 9]),
+        ]);
+        $wpdb->shouldReceive('update')->once()->andReturn(1);
+
+        expect($this->manager->validateKey($key)['id'] ?? null)->toBe(9);
+    });
+
+    it('keeps the 8-character prefix the table is bucketed by', function () {
+        expect($this->manager->generateKey()['prefix'])->toMatch('/\Aint_[0-9a-f]{4}\z/');
     });
 
     it('returns null when no row matches', function () {
