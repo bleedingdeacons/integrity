@@ -420,6 +420,69 @@ it('returns true from checkPermission on a valid request', function () {
     expect($result)->toBeTrue();
 });
 
+// ── Auth: once per request ─────────────────────────────────────────
+//
+// WordPress calls the permission_callback again from
+// rest_send_allow_header(), with the same request object, once per handler
+// on the matched route. Each repeat must get the first answer and none of
+// its side effects.
+
+it('judges a valid request once however often WordPress asks', function () {
+    $request = $this->createMockRequest(['_route' => '/integrity/v1/groups'], ['Authorization' => 'Bearer int_' . str_repeat('d', 64)]);
+
+    WpState::$options['integrity_require_https'] = false;
+
+    $this->auditLogger->shouldReceive('getClientIp')->once()->andReturn('203.0.113.7');
+    $this->apiKeyManager->shouldReceive('validateKey')->once()
+        ->andReturn($this->createMockApiKeyData(['permissions' => ['groups:read'], 'rate_limit' => 100]));
+    // The rate limit is spent once, not once per call.
+    $this->rateLimiter->shouldReceive('checkAndIncrement')->once()
+        ->andReturn(['allowed' => true, 'remaining' => 99, 'reset' => time() + 3600]);
+    $this->rateLimiter->shouldReceive('getHeaders')->andReturn([]);
+
+    $results = [
+        $this->controller->checkPermission($request),
+        $this->controller->checkPermission($request),
+        $this->controller->checkPermission($request),
+    ];
+
+    expect($results)->toBe([true, true, true]);
+});
+
+it('refuses a bad key once, with one audit row and one penalty', function () {
+    $request = $this->createMockRequest([], ['Authorization' => 'Bearer int_' . str_repeat('e', 64)]);
+
+    WpState::$options['integrity_require_https'] = false;
+
+    $this->auditLogger->shouldReceive('getClientIp')->once()->andReturn('203.0.113.7');
+    $this->apiKeyManager->shouldReceive('validateKey')->once()->andReturn(null);
+    $this->auditLogger->shouldReceive('log')->once();
+    $this->preAuthThrottle->shouldReceive('penalise')->once()->with('203.0.113.7');
+
+    $first = $this->controller->checkPermission($request);
+    $second = $this->controller->checkPermission($request);
+
+    expect($first)->toBeInstanceOf(\WP_Error::class)
+        ->and($first->get_error_code())->toEqual('invalid_api_key')
+        ->and($second)->toBe($first);
+});
+
+it('judges a different request afresh', function () {
+    WpState::$options['integrity_require_https'] = false;
+
+    $this->auditLogger->shouldReceive('getClientIp')->andReturn('203.0.113.7');
+    $this->apiKeyManager->shouldReceive('validateKey')->twice()
+        ->andReturn($this->createMockApiKeyData(['permissions' => ['*'], 'rate_limit' => 100]));
+    $this->rateLimiter->shouldReceive('checkAndIncrement')->twice()
+        ->andReturn(['allowed' => true, 'remaining' => 99, 'reset' => time() + 3600]);
+    $this->rateLimiter->shouldReceive('getHeaders')->andReturn([]);
+
+    $headers = ['Authorization' => 'Bearer int_' . str_repeat('f', 64)];
+
+    expect($this->controller->checkPermission($this->createMockRequest([], $headers)))->toBeTrue()
+        ->and($this->controller->checkPermission($this->createMockRequest([], $headers)))->toBeTrue();
+});
+
 // ── Auth: wildcard permission ──────────────────────────────────────
 it('allows a wildcard permission in checkPermission', function () {
     $request = $this->createMockRequest(['_route' => '/integrity/v1/members/123/update'], ['Authorization' => 'Bearer int_valid_key_12345678']);
