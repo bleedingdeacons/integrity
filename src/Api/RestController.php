@@ -19,6 +19,8 @@ use Integrity\Auth\PreAuthThrottle;
 use Integrity\Auth\RateLimiter;
 use Integrity\Auth\AuditLogger;
 use Integrity\Logger\HasLogger;
+use Warden\OncePerRequest;
+use Warden\PresentedKey;
 use WP_REST_Request;
 use WP_REST_Response;
 use WP_Error;
@@ -122,27 +124,24 @@ class RestController
     private $rateLimitFilter = null;
 
     /**
-     * checkPermission()'s verdict for each request it has already judged.
+     * judge(), once per request: Warden's OncePerRequest.
      *
      * WordPress calls a route's permission_callback more than once per
      * request. respond_to_request() calls it to decide whether to dispatch,
      * and then rest_send_allow_header(), on rest_post_dispatch, calls it
      * again for every handler on the matched route to work out the Allow
-     * header — passing the same request object. Before this, every request
-     * was judged twice: two validateKey() runs (sixteen Argon2id verifies),
-     * two rate-limit increments, two audit rows, and on a refusal two
-     * pre-authentication penalties. Seen on the test site, where one bad-key
-     * request wrote two audit rows a second apart.
+     * header — passing the same request object. Before integrity#90, every
+     * request was judged twice: two validateKey() runs (sixteen Argon2id
+     * verifies), two rate-limit increments, two audit rows, and on a refusal
+     * two pre-authentication penalties.
      *
-     * Keyed by the request object, so the second call gets the first call's
-     * answer and none of its side effects. A WeakMap, so a verdict lives
-     * exactly as long as its request. Batch sub-requests are separate
-     * objects and are still judged one by one, with the key itself cached
-     * per batch as before — see validateKeyForRequest().
-     *
-     * @var \WeakMap<WP_REST_Request, bool|WP_Error>
+     * OncePerRequest keys each verdict by the request object in a WeakMap,
+     * so the second call gets the first call's answer and none of its side
+     * effects. Batch sub-requests are separate objects and are still judged
+     * one by one, with the key itself cached per batch as before — see
+     * validateKeyForRequest().
      */
-    private \WeakMap $verdicts;
+    private OncePerRequest $permission;
 
     public function __construct(
         ApiKeyManager $apiKeyManager,
@@ -155,7 +154,7 @@ class RestController
         MemberController $memberController,
         IntergroupMeetingController $intergroupMeetingController
     ) {
-        $this->verdicts = new \WeakMap();
+        $this->permission = new OncePerRequest(fn (WP_REST_Request $request): bool|WP_Error => $this->judge($request));
         $this->apiKeyManager = $apiKeyManager;
         $this->auditLogger = $auditLogger;
         $this->rateLimiter = $rateLimiter;
@@ -479,29 +478,20 @@ class RestController
      * permissions, and stores request context for use by controllers.
      *
      * Judges each request once, however many times WordPress asks; see
-     * $verdicts.
+     * $permission.
      *
      * @param WP_REST_Request $request
      * @return bool|WP_Error
      */
     public function checkPermission(WP_REST_Request $request)
     {
-        if (isset($this->verdicts[$request])) {
-            return $this->verdicts[$request];
-        }
-
-        $verdict = $this->judge($request);
-        $this->verdicts[$request] = $verdict;
-
-        return $verdict;
+        return ($this->permission)($request);
     }
 
     /**
      * The work behind checkPermission(), run once per request.
-     *
-     * @return bool|WP_Error
      */
-    private function judge(WP_REST_Request $request)
+    private function judge(WP_REST_Request $request): bool|WP_Error
     {
         $startTime = microtime(true);
 
@@ -854,22 +844,16 @@ class RestController
         return $apiKey;
     }
 
+    /**
+     * The key on this request's own headers — Bearer first, X-API-Key
+     * second, as Warden's PresentedKey reads them — or null when neither
+     * carries one.
+     */
     private function extractApiKeyFromHeaders(WP_REST_Request $request): ?string
     {
-        // Try Authorization header first (preferred)
-        $authHeader = $request->get_header('Authorization');
+        $key = PresentedKey::fromRequest($request);
 
-        if ($authHeader && preg_match('/^Bearer\s+(.+)$/i', $authHeader, $matches)) {
-            return trim($matches[1]);
-        }
-
-        // Fallback to X-API-Key header
-        $apiKeyHeader = $request->get_header('X-API-Key');
-        if ($apiKeyHeader) {
-            return trim($apiKeyHeader);
-        }
-
-        return null;
+        return $key === '' ? null : $key;
     }
 
     /**

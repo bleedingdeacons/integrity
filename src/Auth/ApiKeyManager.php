@@ -9,21 +9,46 @@ if (!defined('ABSPATH')) {
     exit;
 }
 
+use Warden\KeyFormat;
+use Warden\KeyHasher;
+use Warden\KeyVerifier;
+
 /**
  * API Key Manager
  *
  * Handles creation, validation, and management of API keys with security best practices.
+ *
+ * The key itself — its format, its Argon2id hash and the fixed-cost check of
+ * a presented key against stored hashes — comes from the suite's Warden
+ * library, which Promises and Sentinel use too. What stays here is
+ * Integrity's own: the key table, permissions, rate limits, expiry and the IP
+ * allowlist. The format and hash parameters are the ones this class always
+ * used, so every key in the table keeps working.
  */
 class ApiKeyManager
 {
     private const KEY_LENGTH = 32;
+
+    /**
+     * Characters of a key stored as api_key_prefix: 'int_' and 4 hex. Both
+     * what the admin screen shows and the bucket validateKey() looks keys up
+     * by, so it must not change while keys issued at 8 are in the table.
+     */
     private const PREFIX_LENGTH = 8;
 
     /** Literal prefix every issued key carries. */
     private const KEY_PREFIX = 'int_';
 
-    /** Total length of an issued key: 'int_' plus KEY_LENGTH bytes as hex. */
-    private const KEY_STRING_LENGTH = 4 + (self::KEY_LENGTH * 2);
+    private KeyFormat $format;
+    private KeyHasher $hasher;
+    private KeyVerifier $verifier;
+
+    public function __construct(?KeyFormat $format = null, ?KeyHasher $hasher = null, ?KeyVerifier $verifier = null)
+    {
+        $this->format = $format ?? new KeyFormat(self::KEY_PREFIX, self::KEY_LENGTH, self::PREFIX_LENGTH);
+        $this->hasher = $hasher ?? new KeyHasher();
+        $this->verifier = $verifier ?? new KeyVerifier($this->hasher);
+    }
 
     /**
      * Generate a new API key
@@ -32,13 +57,12 @@ class ApiKeyManager
      */
     public function generateKey(): array
     {
-        $keyBytes = random_bytes(self::KEY_LENGTH);
-        $key = self::KEY_PREFIX . bin2hex($keyBytes);
+        $key = $this->format->generate();
 
         return [
             'key' => $key,
             'hash' => $this->hashKey($key),
-            'prefix' => substr($key, 0, self::PREFIX_LENGTH),
+            'prefix' => $this->format->displayPrefix($key),
         ];
     }
 
@@ -50,11 +74,7 @@ class ApiKeyManager
      */
     public function hashKey(string $key): string
     {
-        return password_hash($key, PASSWORD_ARGON2ID, [
-            'memory_cost' => 65536,
-            'time_cost' => 4,
-            'threads' => 1,
-        ]);
+        return $this->hasher->hash($key);
     }
 
     /**
@@ -66,32 +86,7 @@ class ApiKeyManager
      */
     public function verifyKey(string $key, string $hash): bool
     {
-        return password_verify($key, $hash);
-    }
-
-    /**
-     * Return a cached dummy Argon2id hash used to equalise timing on the
-     * prefix-miss path in validateKey().
-     *
-     * Without this, a miss returns in microseconds while a hit spends ~100ms
-     * in password_verify(). That gap is a timing oracle for prefix
-     * enumeration: the api_key_prefix column is the first 8 chars of
-     * 'int_' + hex, so the attacker-controllable portion is only 4 hex chars
-     * (~65k values) — small enough to sweep.
-     *
-     * The hash is computed once per request using the same cost parameters
-     * as hashKey() so the cost profile of the miss path matches the hit
-     * path exactly.
-     */
-    private function dummyHash(): string
-    {
-        static $hash = null;
-        if ($hash === null) {
-            // Contents are irrelevant — password_verify just needs a
-            // well-formed Argon2id hash with matching cost parameters.
-            $hash = $this->hashKey('timing-equalisation-placeholder');
-        }
-        return $hash;
+        return $this->verifier->verify($key, [$hash], 1) === 0;
     }
 
     /**
@@ -112,8 +107,7 @@ class ApiKeyManager
      */
     public function looksLikeKey(string $key): bool
     {
-        return strlen($key) === self::KEY_STRING_LENGTH
-            && preg_match('/\A' . self::KEY_PREFIX . '[0-9a-f]{' . (self::KEY_LENGTH * 2) . '}\z/', $key) === 1;
+        return $this->format->looksLikeKey($key);
     }
 
     /**
@@ -203,7 +197,7 @@ class ApiKeyManager
             return null;
         }
 
-        $prefix = substr($key, 0, self::PREFIX_LENGTH);
+        $prefix = $this->format->displayPrefix($key);
         $tableName = $wpdb->prefix . 'integrity_api_keys';
 
         // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name from $wpdb->prefix; cannot be parameterised with prepare()
@@ -217,33 +211,27 @@ class ApiKeyManager
         }
 
         // Run a fixed number of password_verify() calls regardless of how
-        // many rows matched the prefix. This prevents both the miss-vs-hit
+        // many rows matched the prefix — Warden's KeyVerifier, which is this
+        // loop moved into the library. It prevents both the miss-vs-hit
         // timing oracle and the bucket-size oracle (where an attacker
         // infers how many active keys share a prefix from how many
-        // verifies ran). We do *not* short-circuit on first match — the
+        // verifies ran), and does *not* short-circuit on first match — the
         // post-loop checks (expiry, IP whitelist) and the DB update are
         // deferred until after the fixed-cost work is done, so hit and
         // miss paths take the same time.
-        $matchedRow = null;
-        $realCount = count($results);
-        $iterations = max(self::VERIFY_ITERATIONS, $realCount);
+        $results = array_values($results);
+        $hashes = array_map(
+            static fn (array $row): string => is_string($row['api_key_hash'] ?? null) ? $row['api_key_hash'] : '',
+            $results
+        );
 
-        for ($i = 0; $i < $iterations; $i++) {
-            if ($i < $realCount) {
-                $row  = $results[$i];
-                $hash = $row['api_key_hash'];
-                if (password_verify($key, $hash) && $matchedRow === null) {
-                    $matchedRow = $row;
-                }
-            } else {
-                // Padding iteration: cost-equivalent verify with no effect.
-                password_verify($key, $this->dummyHash());
-            }
-        }
+        $index = $this->verifier->verify($key, $hashes, self::VERIFY_ITERATIONS);
 
-        if ($matchedRow === null) {
+        if ($index === null) {
             return null;
         }
+
+        $matchedRow = $results[$index];
 
         if ($matchedRow['expires_at'] && strtotime($matchedRow['expires_at']) < time()) {
             return null;

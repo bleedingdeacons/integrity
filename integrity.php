@@ -31,6 +31,15 @@ define('INTEGRITY_VERSION', $integrity_plugin_data['Version']);
 define('INTEGRITY_PLUGIN_DIR', plugin_dir_path(__FILE__));
 define('INTEGRITY_PLUGIN_URL', plugin_dir_url(__FILE__));
 
+// Composer's autoloader, when present. It supplies the Warden library — the
+// API-key format, hashing, fixed-cost verification and the once-per-request
+// permission check — which the production build ships in vendor/. Guarded,
+// as Sentinel's and Promises' are.
+$integrity_autoloader = INTEGRITY_PLUGIN_DIR . 'vendor/autoload.php';
+if (file_exists($integrity_autoloader)) {
+    require_once $integrity_autoloader;
+}
+
 // Autoloader for Integrity namespace
 spl_autoload_register(function ($class) {
     try {
