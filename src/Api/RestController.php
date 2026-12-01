@@ -121,6 +121,29 @@ class RestController
      */
     private $rateLimitFilter = null;
 
+    /**
+     * checkPermission()'s verdict for each request it has already judged.
+     *
+     * WordPress calls a route's permission_callback more than once per
+     * request. respond_to_request() calls it to decide whether to dispatch,
+     * and then rest_send_allow_header(), on rest_post_dispatch, calls it
+     * again for every handler on the matched route to work out the Allow
+     * header — passing the same request object. Before this, every request
+     * was judged twice: two validateKey() runs (sixteen Argon2id verifies),
+     * two rate-limit increments, two audit rows, and on a refusal two
+     * pre-authentication penalties. Seen on the test site, where one bad-key
+     * request wrote two audit rows a second apart.
+     *
+     * Keyed by the request object, so the second call gets the first call's
+     * answer and none of its side effects. A WeakMap, so a verdict lives
+     * exactly as long as its request. Batch sub-requests are separate
+     * objects and are still judged one by one, with the key itself cached
+     * per batch as before — see validateKeyForRequest().
+     *
+     * @var \WeakMap<WP_REST_Request, bool|WP_Error>
+     */
+    private \WeakMap $verdicts;
+
     public function __construct(
         ApiKeyManager $apiKeyManager,
         AuditLogger $auditLogger,
@@ -132,6 +155,7 @@ class RestController
         MemberController $memberController,
         IntergroupMeetingController $intergroupMeetingController
     ) {
+        $this->verdicts = new \WeakMap();
         $this->apiKeyManager = $apiKeyManager;
         $this->auditLogger = $auditLogger;
         $this->rateLimiter = $rateLimiter;
@@ -454,10 +478,30 @@ class RestController
      * It validates the API key, enforces rate limits, checks endpoint-level
      * permissions, and stores request context for use by controllers.
      *
+     * Judges each request once, however many times WordPress asks; see
+     * $verdicts.
+     *
      * @param WP_REST_Request $request
      * @return bool|WP_Error
      */
     public function checkPermission(WP_REST_Request $request)
+    {
+        if (isset($this->verdicts[$request])) {
+            return $this->verdicts[$request];
+        }
+
+        $verdict = $this->judge($request);
+        $this->verdicts[$request] = $verdict;
+
+        return $verdict;
+    }
+
+    /**
+     * The work behind checkPermission(), run once per request.
+     *
+     * @return bool|WP_Error
+     */
+    private function judge(WP_REST_Request $request)
     {
         $startTime = microtime(true);
 
