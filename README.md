@@ -6,12 +6,12 @@
 ![PHPStan](https://img.shields.io/badge/dynamic/yaml?url=https%3A%2F%2Fraw.githubusercontent.com%2Fbleedingdeacons%2Fintegrity%2Fmain%2Fphpstan.neon.dist&query=%24.parameters.level&label=PHPStan&prefix=level%20&color=brightgreen)
 ![PHPCS](https://img.shields.io/badge/dynamic/xml?url=https%3A%2F%2Fraw.githubusercontent.com%2Fbleedingdeacons%2Fintegrity%2Fmain%2F.phpcs.xml.dist&query=%2Fruleset%2Frule%5B1%5D%2F%40ref&label=PHPCS&color=brightgreen)
 ![Version](https://img.shields.io/badge/version-2.4.1-blue)
-![PHP](https://img.shields.io/badge/php-8.1%2B-777bb4)
+![PHP](https://img.shields.io/badge/php-8.6%2B-777bb4)
 ![Licence](https://img.shields.io/badge/licence-MIT%20(Modified)-green)
 
 Secure REST API bridge for the [Unity](https://github.com/bleedingdeacons/unity) WordPress plugin suite. Integrity provides authenticated, rate-limited access to Groups, Meetings, Members, Positions, and Intergroup Meetings for external applications — with client libraries for both PHP and .NET.
 
-**Requires:** WordPress 6.0+ · PHP 8.0+
+**Requires:** WordPress 6.0+ · PHP 8.6+
 **Dependencies:** Unity, Scrutiny
 **License:** MIT (Modified — see [License](#license))
 **Author:** [The Bleeding Deacons](mailto:thebleedingdeacons@gmail.com)
