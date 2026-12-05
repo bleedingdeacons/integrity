@@ -6,7 +6,7 @@
  * Version: 2.4.1
  * Requires at least: 6.0
  * Requires Plugins: unity, scrutiny
- * Requires PHP: 8.4
+ * Requires PHP: 8.6
  * GitHub Plugin URI: https://github.com/bleedingdeacons/integrity
  * GitHub Branch: main
  * Author: The Bleeding Deacons
