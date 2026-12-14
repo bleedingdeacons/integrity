@@ -150,7 +150,7 @@ describe('register attendee', function () {
         $group->shouldReceive('getTitle')->andReturn('Tuesday Group');
         $this->groupRepo->shouldReceive('findById')->with(10)->andReturn($group);
         $this->groupViewFactory->shouldReceive('createFrom')->andReturn(null);
-        $this->groupAttendanceRepo->shouldReceive('existsForMeetingAndGroup')->with(1, 10)->andReturn(false);
+        $this->groupAttendanceRepo->shouldReceive('existsFor')->with(1, 10)->andReturn(false);
         $this->groupAttendanceFactory->shouldReceive('createNew')->andReturn(Mockery::mock(IntergroupMeetingGroupAttendance::class));
         $this->groupAttendanceRepo->shouldReceive('save')->andReturn(true);
         $this->repo->shouldReceive('save')->with($meeting)->andReturn(true);
@@ -181,7 +181,7 @@ describe('register attendee', function () {
         $group->shouldReceive('getTitle')->andReturn('Tuesday Group');
         $this->groupRepo->shouldReceive('findById')->with(10)->andReturn($group);
         $this->groupViewFactory->shouldReceive('createFrom')->andReturn(null);
-        $this->groupAttendanceRepo->shouldReceive('existsForMeetingAndGroup')->with(1, 10)->andReturn(true);
+        $this->groupAttendanceRepo->shouldReceive('existsFor')->with(1, 10)->andReturn(true);
 
         $response = $this->controller->registerIntergroupMeetingAttendee(($this->makeRequest)());
         expect($response->get_status())->toBe(409);
@@ -193,7 +193,7 @@ describe('register attendee', function () {
         $group->shouldReceive('getTitle')->andReturn('Tuesday Group');
         $this->groupRepo->shouldReceive('findById')->with(10)->andReturn($group);
         $this->groupViewFactory->shouldReceive('createFrom')->andReturn(null);
-        $this->groupAttendanceRepo->shouldReceive('existsForMeetingAndGroup')->andReturn(false);
+        $this->groupAttendanceRepo->shouldReceive('existsFor')->andReturn(false);
         $this->groupAttendanceFactory->shouldReceive('createNew')->andReturn(Mockery::mock(IntergroupMeetingGroupAttendance::class));
         $this->groupAttendanceRepo->shouldReceive('save')->andReturn(false);
 
@@ -208,7 +208,7 @@ describe('register attendee', function () {
         $group->shouldReceive('getTitle')->andReturn('Tuesday Group');
         $this->groupRepo->shouldReceive('findById')->with(10)->andReturn($group);
         $this->groupViewFactory->shouldReceive('createFrom')->andReturn(null);
-        $this->groupAttendanceRepo->shouldReceive('existsForMeetingAndGroup')->andReturn(false);
+        $this->groupAttendanceRepo->shouldReceive('existsFor')->andReturn(false);
         $this->groupAttendanceFactory->shouldReceive('createNew')->andReturn(Mockery::mock(IntergroupMeetingGroupAttendance::class));
         $this->groupAttendanceRepo->shouldReceive('save')->andReturn(false);
 
@@ -223,11 +223,11 @@ describe('register attendee', function () {
         $group->shouldReceive('getTitle')->andReturn('Tuesday Group');
         $this->groupRepo->shouldReceive('findById')->with(10)->andReturn($group);
         $this->groupViewFactory->shouldReceive('createFrom')->andReturn(null);
-        $this->groupAttendanceRepo->shouldReceive('existsForMeetingAndGroup')->andReturn(false);
+        $this->groupAttendanceRepo->shouldReceive('existsFor')->andReturn(false);
         $this->groupAttendanceFactory->shouldReceive('createNew')->andReturn(Mockery::mock(IntergroupMeetingGroupAttendance::class));
         $this->groupAttendanceRepo->shouldReceive('save')->andReturn(true);
         $this->repo->shouldReceive('save')->andReturn(false);
-        $this->groupAttendanceRepo->shouldReceive('deleteByIntergroupMeetingAndGroup')->with(1, 10)->once()->andReturn(true);
+        $this->groupAttendanceRepo->shouldReceive('deleteFor')->with(1, 10)->once()->andReturn(true);
 
         $response = $this->controller->registerIntergroupMeetingAttendee(($this->makeRequest)());
         expect($response->get_status())->toBe(500);
@@ -235,11 +235,11 @@ describe('register attendee', function () {
 
     it('takes the attendance record back out when the meeting save throws', function () {
         intergroupWriteGroupScene($this, intergroupWriteMeetingDouble());
-        $this->groupAttendanceRepo->shouldReceive('existsForMeetingAndGroup')->andReturn(false);
+        $this->groupAttendanceRepo->shouldReceive('existsFor')->andReturn(false);
         $this->groupAttendanceFactory->shouldReceive('createNew')->andReturn(Mockery::mock(IntergroupMeetingGroupAttendance::class));
         $this->groupAttendanceRepo->shouldReceive('save')->andReturn(true);
         $this->repo->shouldReceive('save')->andThrow(new \RuntimeException('meta write failed'));
-        $this->groupAttendanceRepo->shouldReceive('deleteByIntergroupMeetingAndGroup')->with(1, 10)->once()->andReturn(true);
+        $this->groupAttendanceRepo->shouldReceive('deleteFor')->with(1, 10)->once()->andReturn(true);
 
         $response = $this->controller->registerIntergroupMeetingAttendee(($this->makeRequest)());
         expect($response->get_status())->toBe(500);
@@ -250,7 +250,7 @@ describe('register attendee', function () {
         $meeting->shouldReceive('hasGroupAttendee')->with(10)->andReturn(false);
         $meeting->shouldReceive('addGroupAttendee')->with(10)->once();
         intergroupWriteGroupScene($this, $meeting);
-        $this->groupAttendanceRepo->shouldReceive('existsForMeetingAndGroup')->with(1, 10)->andReturn(true);
+        $this->groupAttendanceRepo->shouldReceive('existsFor')->with(1, 10)->andReturn(true);
         $this->repo->shouldReceive('save')->with($meeting)->once()->andReturn(true);
 
         $response = $this->controller->registerIntergroupMeetingAttendee(($this->makeRequest)());
@@ -261,7 +261,7 @@ describe('register attendee', function () {
         $meeting = intergroupWriteMeetingDouble();
         $meeting->shouldReceive('hasGroupAttendee')->with(10)->andReturn(false);
         intergroupWriteGroupScene($this, $meeting);
-        $this->groupAttendanceRepo->shouldReceive('existsForMeetingAndGroup')->with(1, 10)->andReturn(true);
+        $this->groupAttendanceRepo->shouldReceive('existsFor')->with(1, 10)->andReturn(true);
         $this->repo->shouldReceive('save')->andReturn(false);
 
         $response = $this->controller->registerIntergroupMeetingAttendee(($this->makeRequest)());
@@ -289,7 +289,7 @@ describe('register attendee', function () {
         $meeting = intergroupWriteMeetingDouble();
         intergroupWriteGroupScene($this, $meeting);
         $this->memberRepo->shouldNotReceive('findById');
-        $this->groupAttendanceRepo->shouldReceive('existsForMeetingAndGroup')->andReturn(false);
+        $this->groupAttendanceRepo->shouldReceive('existsFor')->andReturn(false);
         $this->groupAttendanceFactory->shouldReceive('createNew')->andReturn(Mockery::mock(IntergroupMeetingGroupAttendance::class));
         $this->groupAttendanceRepo->shouldReceive('save')->andReturn(true);
         $this->repo->shouldReceive('save')->with($meeting)->andReturn(true);
@@ -312,7 +312,7 @@ describe('unregister attendee', function () {
         $meeting = intergroupWriteMeetingDouble();
         $this->repo->shouldReceive('findById')->with(1)->andReturn($meeting);
         $this->repo->shouldReceive('save')->with($meeting)->andReturn(true);
-        $this->groupAttendanceRepo->shouldReceive('deleteByIntergroupMeetingAndGroup')->with(1, 10);
+        $this->groupAttendanceRepo->shouldReceive('deleteFor')->with(1, 10);
 
         $response = $this->controller->unregisterIntergroupMeetingAttendee(($this->makeRequest)());
         expect($response->get_status())->toBe(200);
@@ -350,7 +350,7 @@ describe('register officer', function () {
         $this->repo->shouldReceive('findById')->with(1)->andReturn($meeting);
         $this->memberRepo->shouldReceive('findById')->with(30)->andReturn(intergroupWriteOfficerDouble(5));
         $this->positionViewFactory->shouldReceive('createFrom')->andReturn(null);
-        $this->officerAttendanceRepo->shouldReceive('existsForMeetingAndOfficer')->with(1, 5)->andReturn(false);
+        $this->officerAttendanceRepo->shouldReceive('existsFor')->with(1, 5)->andReturn(false);
         $this->officerAttendanceFactory->shouldReceive('createNew')->andReturn(Mockery::mock(IntergroupMeetingOfficerAttendance::class));
         $this->officerAttendanceRepo->shouldReceive('save')->andReturn(true);
         $this->repo->shouldReceive('save')->with($meeting)->andReturn(true);
@@ -385,7 +385,7 @@ describe('register officer', function () {
         $this->repo->shouldReceive('findById')->andReturn(intergroupWriteMeetingDouble());
         $this->memberRepo->shouldReceive('findById')->with(30)->andReturn(intergroupWriteOfficerDouble(5));
         $this->positionViewFactory->shouldReceive('createFrom')->andReturn(null);
-        $this->officerAttendanceRepo->shouldReceive('existsForMeetingAndOfficer')->with(1, 5)->andReturn(true);
+        $this->officerAttendanceRepo->shouldReceive('existsFor')->with(1, 5)->andReturn(true);
 
         $response = $this->controller->registerIntergroupMeetingOfficer(($this->makeRequest)());
         expect($response->get_status())->toBe(409);
@@ -395,7 +395,7 @@ describe('register officer', function () {
         $this->repo->shouldReceive('findById')->andReturn(intergroupWriteMeetingDouble());
         $this->memberRepo->shouldReceive('findById')->with(30)->andReturn(intergroupWriteOfficerDouble(5));
         $this->positionViewFactory->shouldReceive('createFrom')->andReturn(null);
-        $this->officerAttendanceRepo->shouldReceive('existsForMeetingAndOfficer')->andReturn(false);
+        $this->officerAttendanceRepo->shouldReceive('existsFor')->andReturn(false);
         $this->officerAttendanceFactory->shouldReceive('createNew')->andReturn(Mockery::mock(IntergroupMeetingOfficerAttendance::class));
         $this->officerAttendanceRepo->shouldReceive('save')->andReturn(false);
 
@@ -408,11 +408,11 @@ describe('register officer', function () {
         $this->repo->shouldReceive('findById')->andReturn($meeting);
         $this->memberRepo->shouldReceive('findById')->with(30)->andReturn(intergroupWriteOfficerDouble(5));
         $this->positionViewFactory->shouldReceive('createFrom')->andReturn(null);
-        $this->officerAttendanceRepo->shouldReceive('existsForMeetingAndOfficer')->andReturn(false);
+        $this->officerAttendanceRepo->shouldReceive('existsFor')->andReturn(false);
         $this->officerAttendanceFactory->shouldReceive('createNew')->andReturn(Mockery::mock(IntergroupMeetingOfficerAttendance::class));
         $this->officerAttendanceRepo->shouldReceive('save')->andReturn(true);
         $this->repo->shouldReceive('save')->with($meeting)->andReturn(false);
-        $this->officerAttendanceRepo->shouldReceive('deleteByIntergroupMeetingAndOfficer')->with(1, 5)->once()->andReturn(true);
+        $this->officerAttendanceRepo->shouldReceive('deleteFor')->with(1, 5)->once()->andReturn(true);
 
         $response = $this->controller->registerIntergroupMeetingOfficer(($this->makeRequest)());
         expect($response->get_status())->toBe(500);
@@ -422,11 +422,11 @@ describe('register officer', function () {
         $this->repo->shouldReceive('findById')->andReturn(intergroupWriteMeetingDouble());
         $this->memberRepo->shouldReceive('findById')->with(30)->andReturn(intergroupWriteOfficerDouble(5));
         $this->positionViewFactory->shouldReceive('createFrom')->andReturn(null);
-        $this->officerAttendanceRepo->shouldReceive('existsForMeetingAndOfficer')->andReturn(false);
+        $this->officerAttendanceRepo->shouldReceive('existsFor')->andReturn(false);
         $this->officerAttendanceFactory->shouldReceive('createNew')->andReturn(Mockery::mock(IntergroupMeetingOfficerAttendance::class));
         $this->officerAttendanceRepo->shouldReceive('save')->andReturn(true);
         $this->repo->shouldReceive('save')->andThrow(new \RuntimeException('meta write failed'));
-        $this->officerAttendanceRepo->shouldReceive('deleteByIntergroupMeetingAndOfficer')->with(1, 5)->once()->andReturn(true);
+        $this->officerAttendanceRepo->shouldReceive('deleteFor')->with(1, 5)->once()->andReturn(true);
 
         $response = $this->controller->registerIntergroupMeetingOfficer(($this->makeRequest)());
         expect($response->get_status())->toBe(500);
@@ -439,7 +439,7 @@ describe('register officer', function () {
         $this->repo->shouldReceive('findById')->andReturn($meeting);
         $this->memberRepo->shouldReceive('findById')->with(30)->andReturn(intergroupWriteOfficerDouble(5));
         $this->positionViewFactory->shouldReceive('createFrom')->andReturn(null);
-        $this->officerAttendanceRepo->shouldReceive('existsForMeetingAndOfficer')->with(1, 5)->andReturn(true);
+        $this->officerAttendanceRepo->shouldReceive('existsFor')->with(1, 5)->andReturn(true);
         $this->repo->shouldReceive('save')->with($meeting)->once()->andReturn(true);
 
         $response = $this->controller->registerIntergroupMeetingOfficer(($this->makeRequest)());
@@ -452,7 +452,7 @@ describe('register officer', function () {
         $this->repo->shouldReceive('findById')->andReturn($meeting);
         $this->memberRepo->shouldReceive('findById')->with(30)->andReturn(intergroupWriteOfficerDouble(5));
         $this->positionViewFactory->shouldReceive('createFrom')->andReturn(null);
-        $this->officerAttendanceRepo->shouldReceive('existsForMeetingAndOfficer')->with(1, 5)->andReturn(true);
+        $this->officerAttendanceRepo->shouldReceive('existsFor')->with(1, 5)->andReturn(true);
         $this->repo->shouldReceive('save')->andReturn(false);
 
         $response = $this->controller->registerIntergroupMeetingOfficer(($this->makeRequest)());
