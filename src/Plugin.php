@@ -37,7 +37,7 @@ use function is_admin;
  */
 class Plugin
 {
-    use \Integrity\Logger\HasLogger;
+    use \Unity\Logger\HasLogger;
 
     protected static function logChannel(): string
     {
