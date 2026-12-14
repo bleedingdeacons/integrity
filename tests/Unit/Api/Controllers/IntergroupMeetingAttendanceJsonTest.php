@@ -37,12 +37,6 @@ use Unity\Positions\Interfaces\PositionViewFactory;
 
 covers(IntergroupMeetingController::class, ControllerTrait::class);
 
-/** What the repositories call these two. The bodies below must not care. */
-const ATTENDANCE_JSON_GROUP_EXISTS = 'existsForMeetingAndGroup';
-const ATTENDANCE_JSON_GROUP_DELETE = 'deleteByIntergroupMeetingAndGroup';
-const ATTENDANCE_JSON_OFFICER_EXISTS = 'existsForMeetingAndOfficer';
-const ATTENDANCE_JSON_OFFICER_DELETE = 'deleteByIntergroupMeetingAndOfficer';
-
 /** Compare as a client sees it, key order and number types included. */
 function attendanceJson(object $response): string
 {
@@ -82,16 +76,16 @@ beforeEach(function () {
     $members->allows(['findById' => $member, 'findAll' => []]);
 
     $this->groupAttendance = Mockery::mock(IntergroupMeetingGroupAttendanceRepository::class);
-    $this->groupAttendance->shouldReceive(ATTENDANCE_JSON_GROUP_EXISTS)->andReturn(false)->byDefault();
-    $this->groupAttendance->shouldReceive(ATTENDANCE_JSON_GROUP_DELETE)->andReturn(true)->byDefault();
+    $this->groupAttendance->shouldReceive('existsFor')->andReturn(false)->byDefault();
+    $this->groupAttendance->shouldReceive('deleteFor')->andReturn(true)->byDefault();
     $this->groupAttendance->shouldReceive('save')->andReturn(true)->byDefault();
 
     $officer = Mockery::mock(IntergroupMeetingOfficerAttendance::class);
     $officer->allows(['getOfficerId' => 5, 'getOfficerName' => 'Sam S', 'getPositionName' => 'Chair']);
     $this->officerAttendance = Mockery::mock(IntergroupMeetingOfficerAttendanceRepository::class);
     $this->officerAttendance->shouldReceive('findByIntergroupMeeting')->with(1)->andReturn([$officer])->byDefault();
-    $this->officerAttendance->shouldReceive(ATTENDANCE_JSON_OFFICER_EXISTS)->andReturn(false)->byDefault();
-    $this->officerAttendance->shouldReceive(ATTENDANCE_JSON_OFFICER_DELETE)->andReturn(true)->byDefault();
+    $this->officerAttendance->shouldReceive('existsFor')->andReturn(false)->byDefault();
+    $this->officerAttendance->shouldReceive('deleteFor')->andReturn(true)->byDefault();
     $this->officerAttendance->shouldReceive('save')->andReturn(true)->byDefault();
 
     $groupFactory = Mockery::mock(IntergroupMeetingGroupAttendanceFactory::class);
@@ -192,7 +186,7 @@ it('answers a group registration', function () {
 });
 
 it('answers a group already registered', function () {
-    $this->groupAttendance->shouldReceive(ATTENDANCE_JSON_GROUP_EXISTS)->with(1, 10)->andReturn(true);
+    $this->groupAttendance->shouldReceive('existsFor')->with(1, 10)->andReturn(true);
 
     $response = $this->controller->registerIntergroupMeetingAttendee($this->request);
 
@@ -216,7 +210,7 @@ it('answers a group whose record could not be saved', function () {
 
 it('answers a group whose meeting could not be saved, and takes its record back out', function () {
     $this->meetings->shouldReceive('save')->andReturn(false);
-    $this->groupAttendance->shouldReceive(ATTENDANCE_JSON_GROUP_DELETE)->once()->with(1, 10)->andReturn(true);
+    $this->groupAttendance->shouldReceive('deleteFor')->once()->with(1, 10)->andReturn(true);
 
     $response = $this->controller->registerIntergroupMeetingAttendee($this->request);
 
@@ -227,7 +221,7 @@ it('answers a group whose meeting could not be saved, and takes its record back 
 });
 
 it('answers a group unregistration, and deletes its record', function () {
-    $this->groupAttendance->shouldReceive(ATTENDANCE_JSON_GROUP_DELETE)->once()->with(1, 10)->andReturn(true);
+    $this->groupAttendance->shouldReceive('deleteFor')->once()->with(1, 10)->andReturn(true);
 
     $response = $this->controller->unregisterIntergroupMeetingAttendee($this->request);
 
@@ -249,7 +243,7 @@ it('answers an officer registration', function () {
 
 it('answers an officer already registered, asked for by position', function () {
     // The request names member 30; the record is kept under their position, 5.
-    $this->officerAttendance->shouldReceive(ATTENDANCE_JSON_OFFICER_EXISTS)->once()->with(1, 5)->andReturn(true);
+    $this->officerAttendance->shouldReceive('existsFor')->once()->with(1, 5)->andReturn(true);
 
     $response = $this->controller->registerIntergroupMeetingOfficer($this->request);
 
@@ -274,7 +268,7 @@ it('answers an officer whose record could not be saved', function () {
 
 it('answers an officer whose meeting could not be saved, and takes their record back out', function () {
     $this->meetings->shouldReceive('save')->andReturn(false);
-    $this->officerAttendance->shouldReceive(ATTENDANCE_JSON_OFFICER_DELETE)->once()->with(1, 5)->andReturn(true);
+    $this->officerAttendance->shouldReceive('deleteFor')->once()->with(1, 5)->andReturn(true);
 
     $response = $this->controller->registerIntergroupMeetingOfficer($this->request);
 
@@ -285,7 +279,7 @@ it('answers an officer whose meeting could not be saved, and takes their record 
 });
 
 it('answers an officer unregistration, and deletes the record', function () {
-    $this->officerAttendance->shouldReceive(ATTENDANCE_JSON_OFFICER_DELETE)->once()->with(1, 5)->andReturn(true);
+    $this->officerAttendance->shouldReceive('deleteFor')->once()->with(1, 5)->andReturn(true);
 
     $response = $this->controller->unregisterIntergroupMeetingOfficer($this->request);
 

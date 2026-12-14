@@ -443,7 +443,7 @@ class IntergroupMeetingController
             $meetingLabel = $this->buildMeetingLabel($intergroupMeeting);
 
             // Check if group is already registered
-            if ($attendanceRepo->existsForMeetingAndGroup($meetingId, $groupId)) {
+            if ($attendanceRepo->existsFor($meetingId, $groupId)) {
                 // A record without the relationship is what a registration
                 // that failed half-way used to leave. The caller takes 409 as
                 // done, so make it so before saying it.
@@ -497,12 +497,12 @@ class IntergroupMeetingController
                 $intergroupMeeting->addGroupAttendee($groupId);
                 $saved = $intergroupMeetingRepo->save($intergroupMeeting);
             } catch (\Throwable $e) {
-                $attendanceRepo->deleteByIntergroupMeetingAndGroup($meetingId, $groupId);
+                $attendanceRepo->deleteFor($meetingId, $groupId);
                 throw $e;
             }
 
             if (!$saved) {
-                $attendanceRepo->deleteByIntergroupMeetingAndGroup($meetingId, $groupId);
+                $attendanceRepo->deleteFor($meetingId, $groupId);
                 $this->logRequest($keyData['api_key_id'], $request, ['id' => $meetingId, 'group_id' => $groupId], 500, $startTime);
 
                 return $this->errorResponse('save_failed', 'Failed to register attendee', 500);
@@ -575,7 +575,7 @@ class IntergroupMeetingController
             }
 
             // Delete the attendance record for this group at this meeting
-            $attendanceRepo->deleteByIntergroupMeetingAndGroup($meetingId, $groupId);
+            $attendanceRepo->deleteFor($meetingId, $groupId);
 
             $this->logRequest($keyData['api_key_id'], $request, ['id' => $meetingId, 'group_id' => $groupId], 200, $startTime);
 
@@ -650,7 +650,7 @@ class IntergroupMeetingController
             }
 
             // Check if officer's position is already registered
-            if ($attendanceRepo->existsForMeetingAndOfficer($meetingId, $positionId)) {
+            if ($attendanceRepo->existsFor($meetingId, $positionId)) {
                 // As for groups: mend what a half-failed registration left.
                 if (!$intergroupMeeting->hasOfficerAttendee($positionId)) {
                     $intergroupMeeting->addOfficerAttendee($positionId);
@@ -699,12 +699,12 @@ class IntergroupMeetingController
                 $intergroupMeeting->addOfficerAttendee($positionId);
                 $saved = $intergroupMeetingRepo->save($intergroupMeeting);
             } catch (\Throwable $e) {
-                $attendanceRepo->deleteByIntergroupMeetingAndOfficer($meetingId, $positionId);
+                $attendanceRepo->deleteFor($meetingId, $positionId);
                 throw $e;
             }
 
             if (!$saved) {
-                $attendanceRepo->deleteByIntergroupMeetingAndOfficer($meetingId, $positionId);
+                $attendanceRepo->deleteFor($meetingId, $positionId);
                 $this->logRequest($keyData['api_key_id'], $request, ['id' => $meetingId, 'officer_id' => $officerId], 500, $startTime);
 
                 return $this->errorResponse('save_failed', 'Failed to register officer', 500);
@@ -792,7 +792,7 @@ class IntergroupMeetingController
             }
 
             // Delete the attendance record for this officer's position at this meeting
-            $attendanceRepo->deleteByIntergroupMeetingAndOfficer($meetingId, $positionId);
+            $attendanceRepo->deleteFor($meetingId, $positionId);
 
             $this->logRequest($keyData['api_key_id'], $request, ['id' => $meetingId, 'officer_id' => $officerId], 200, $startTime);
 
