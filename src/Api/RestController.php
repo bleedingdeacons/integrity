@@ -18,7 +18,7 @@ use Integrity\Auth\ApiKeyManager;
 use Integrity\Auth\PreAuthThrottle;
 use Integrity\Auth\RateLimiter;
 use Integrity\Auth\AuditLogger;
-use Unity\Logger\HasLogger;
+use Integrity\Logger\HasLogger;
 use Warden\OncePerRequest;
 use Warden\PresentedKey;
 use WP_REST_Request;
