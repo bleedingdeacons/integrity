@@ -58,12 +58,12 @@ spl_autoload_register(function ($class) {
             require $file;
         }
     } catch (\Exception $e) {
-        function_exists('wp_log')
-            ? wp_log('integrity')->error('Integrity Autoloader Error: ' . $e->getMessage(), ['exception' => $e->getMessage(), 'trace' => $e->getTraceAsString()])
+        class_exists(\Scribe\LoggerRegistry::class)
+            ? \Scribe\LoggerRegistry::channel('integrity')->error('Integrity Autoloader Error: ' . $e->getMessage(), ['exception' => $e->getMessage(), 'trace' => $e->getTraceAsString()])
             : error_log('Integrity Autoloader Error: ' . $e->getMessage());
     } catch (\Throwable $e) {
-        function_exists('wp_log')
-            ? wp_log('integrity')->critical('Integrity Autoloader Fatal Error: ' . $e->getMessage(), ['exception' => $e->getMessage(), 'trace' => $e->getTraceAsString()])
+        class_exists(\Scribe\LoggerRegistry::class)
+            ? \Scribe\LoggerRegistry::channel('integrity')->critical('Integrity Autoloader Fatal Error: ' . $e->getMessage(), ['exception' => $e->getMessage(), 'trace' => $e->getTraceAsString()])
             : error_log('Integrity Autoloader Fatal Error: ' . $e->getMessage());
     }
 });
@@ -80,8 +80,8 @@ add_action('unity/loaded', function ($container): void {
          */
         do_action('integrity_loaded', \Integrity\Plugin::getContainer());
     } catch (\Exception $e) {
-        function_exists('wp_log')
-            ? wp_log('integrity')->error('Integrity Plugin Initialization Error: ' . $e->getMessage(), ['exception' => $e->getMessage(), 'trace' => $e->getTraceAsString()])
+        class_exists(\Scribe\LoggerRegistry::class)
+            ? \Scribe\LoggerRegistry::channel('integrity')->error('Integrity Plugin Initialization Error: ' . $e->getMessage(), ['exception' => $e->getMessage(), 'trace' => $e->getTraceAsString()])
             : error_log('Integrity Plugin Initialization Error: ' . $e->getMessage());
 
         if (is_admin()) {
@@ -94,8 +94,8 @@ add_action('unity/loaded', function ($container): void {
             });
         }
     } catch (\Throwable $e) {
-        function_exists('wp_log')
-            ? wp_log('integrity')->critical('Integrity Plugin Fatal Error: ' . $e->getMessage(), ['exception' => $e->getMessage(), 'trace' => $e->getTraceAsString()])
+        class_exists(\Scribe\LoggerRegistry::class)
+            ? \Scribe\LoggerRegistry::channel('integrity')->critical('Integrity Plugin Fatal Error: ' . $e->getMessage(), ['exception' => $e->getMessage(), 'trace' => $e->getTraceAsString()])
             : error_log('Integrity Plugin Fatal Error: ' . $e->getMessage());
 
         if (is_admin()) {
