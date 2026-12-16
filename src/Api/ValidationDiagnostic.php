@@ -80,10 +80,10 @@ final class ValidationDiagnostic
             'params' => $this->auditLogger->redact($request->get_params()),
         ];
 
-        if (function_exists('wp_log')) {
-            wp_log('integrity')->error('Integrity 400 validation failure', $context);
+        if (\Scribe\LoggerRegistry::isBound()) {
+            \Scribe\LoggerRegistry::channel('integrity')->error('Integrity 400 validation failure', $context);
         } else {
-            // Sentinel absent: the fallback keeps the route and the messages,
+            // No logger attached: this keeps the route and the messages,
             // which are fixed strings, and drops the parameters entirely
             // rather than trusting error_log with them.
             error_log('Integrity 400 validation failure: ' . wp_json_encode([

@@ -36,6 +36,14 @@ if (!file_exists($autoloader)) {
 require_once $autoloader;
 require_once dirname(__DIR__) . '/vendor/bleedingdeacons/wp-mocks/bootstrap.php';
 
+// What the code under test logs is kept in WpState::$logs, as [channel, level,
+// message, context], and emptied before each test.
+\Scribe\LoggerRegistry::bind(new \Scribe\CallbackProvider(
+    static function (string $channel, string $level, string $message, array $context): void {
+        \BleedingDeacons\WpMocks\WpState::$logs[] = [$channel, $level, $message, $context];
+    }
+));
+
 // Makes plugins_url()/plugin_dir_url() answer with Integrity's own path.
 WpState::$pluginSlug = 'integrity';
 
