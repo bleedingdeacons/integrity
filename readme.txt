@@ -3,8 +3,8 @@ Contributors: thebleedingdeacons
 Tags: api, rest, authentication, security, unity
 Requires at least: 6.0
 Tested up to: 7.1.1
-Stable tag: 2.7.0
-Build date: 2026/12/16 05:43:40
+Stable tag: 2.7.1
+Build date: 2026/12/21 16:09:05
 Requires PHP: 8.5
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/old-licenses/gpl-2.0.html
