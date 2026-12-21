@@ -44,7 +44,7 @@ class RestController
 {
     use HasLogger;
 
-    private const NAMESPACE = 'integrity/v1';
+    private const REST_NAMESPACE = 'integrity/v1';
 
     /**
      * The scope each `expand` value reaches, keyed by the value itself.
@@ -276,14 +276,14 @@ class RestController
 
     private function registerGroupRoutes(): void
     {
-        register_rest_route(self::NAMESPACE, '/groups', [
+        register_rest_route(self::REST_NAMESPACE, '/groups', [
             'methods' => 'GET',
             'callback' => [$this->groupController, 'getGroups'],
             'permission_callback' => [$this, 'checkPermission'],
             'args' => $this->groupController->getGroupsArgs(),
         ]);
 
-        register_rest_route(self::NAMESPACE, '/groups/(?P<id>\d+)', [
+        register_rest_route(self::REST_NAMESPACE, '/groups/(?P<id>\d+)', [
             'methods' => 'GET',
             'callback' => [$this->groupController, 'getGroup'],
             'permission_callback' => [$this, 'checkPermission'],
@@ -309,14 +309,14 @@ class RestController
 
     private function registerMeetingRoutes(): void
     {
-        register_rest_route(self::NAMESPACE, '/meetings', [
+        register_rest_route(self::REST_NAMESPACE, '/meetings', [
             'methods' => 'GET',
             'callback' => [$this->meetingController, 'getMeetings'],
             'permission_callback' => [$this, 'checkPermission'],
             'args' => $this->meetingController->getMeetingsArgs(),
         ]);
 
-        register_rest_route(self::NAMESPACE, '/meetings/(?P<id>\d+)', [
+        register_rest_route(self::REST_NAMESPACE, '/meetings/(?P<id>\d+)', [
             'methods' => 'GET',
             'callback' => [$this->meetingController, 'getMeeting'],
             'permission_callback' => [$this, 'checkPermission'],
@@ -333,14 +333,14 @@ class RestController
 
     private function registerPositionRoutes(): void
     {
-        register_rest_route(self::NAMESPACE, '/positions', [
+        register_rest_route(self::REST_NAMESPACE, '/positions', [
             'methods' => 'GET',
             'callback' => [$this->positionController, 'getPositions'],
             'permission_callback' => [$this, 'checkPermission'],
             'args' => $this->positionController->getPositionsArgs(),
         ]);
 
-        register_rest_route(self::NAMESPACE, '/positions/(?P<id>\d+)', [
+        register_rest_route(self::REST_NAMESPACE, '/positions/(?P<id>\d+)', [
             'methods' => 'GET',
             'callback' => [$this->positionController, 'getPosition'],
             'permission_callback' => [$this, 'checkPermission'],
@@ -357,14 +357,14 @@ class RestController
 
     private function registerMemberRoutes(): void
     {
-        register_rest_route(self::NAMESPACE, '/members', [
+        register_rest_route(self::REST_NAMESPACE, '/members', [
             'methods' => 'GET',
             'callback' => [$this->memberController, 'getMembers'],
             'permission_callback' => [$this, 'checkPermission'],
             'args' => $this->memberController->getMembersArgs(),
         ]);
 
-        register_rest_route(self::NAMESPACE, '/members/(?P<id>\d+)', [
+        register_rest_route(self::REST_NAMESPACE, '/members/(?P<id>\d+)', [
             'methods' => 'GET',
             'callback' => [$this->memberController, 'getMember'],
             'permission_callback' => [$this, 'checkPermission'],
@@ -378,7 +378,7 @@ class RestController
             ],
         ]);
 
-        register_rest_route(self::NAMESPACE, '/members/(?P<id>\d+)/update', [
+        register_rest_route(self::REST_NAMESPACE, '/members/(?P<id>\d+)/update', [
             'methods' => 'POST',
             'allow_batch' => self::ALLOW_BATCH,
             'callback' => [$this->memberController, 'updateMember'],
@@ -386,7 +386,7 @@ class RestController
             'args' => $this->memberController->getUpdateMemberArgs(),
         ]);
 
-        register_rest_route(self::NAMESPACE, '/members/create', [
+        register_rest_route(self::REST_NAMESPACE, '/members/create', [
             'methods' => 'POST',
             'allow_batch' => self::ALLOW_BATCH,
             'callback' => [$this->memberController, 'createMember'],
@@ -394,7 +394,7 @@ class RestController
             'args' => $this->memberController->getCreateMemberArgs(),
         ]);
 
-        register_rest_route(self::NAMESPACE, '/members/(?P<id>\d+)/compliance', [
+        register_rest_route(self::REST_NAMESPACE, '/members/(?P<id>\d+)/compliance', [
             'methods' => 'POST',
             'allow_batch' => self::ALLOW_BATCH,
             'callback' => [$this->memberController, 'recordCompliance'],
@@ -405,14 +405,14 @@ class RestController
 
     private function registerIntergroupMeetingRoutes(): void
     {
-        register_rest_route(self::NAMESPACE, '/intergroup-meetings', [
+        register_rest_route(self::REST_NAMESPACE, '/intergroup-meetings', [
             'methods' => 'GET',
             'callback' => [$this->intergroupMeetingController, 'getIntergroupMeetings'],
             'permission_callback' => [$this, 'checkPermission'],
             'args' => $this->intergroupMeetingController->getIntergroupMeetingsArgs(),
         ]);
 
-        register_rest_route(self::NAMESPACE, '/intergroup-meetings/(?P<id>\d+)', [
+        register_rest_route(self::REST_NAMESPACE, '/intergroup-meetings/(?P<id>\d+)', [
             'methods' => 'GET',
             'callback' => [$this->intergroupMeetingController, 'getIntergroupMeeting'],
             'permission_callback' => [$this, 'checkPermission'],
@@ -426,7 +426,7 @@ class RestController
             ],
         ]);
 
-        register_rest_route(self::NAMESPACE, '/intergroup-meetings/(?P<id>\d+)/register-group', [
+        register_rest_route(self::REST_NAMESPACE, '/intergroup-meetings/(?P<id>\d+)/register-group', [
             'methods' => 'POST',
             'allow_batch' => self::ALLOW_BATCH,
             'callback' => [$this->intergroupMeetingController, 'registerIntergroupMeetingAttendee'],
@@ -434,7 +434,7 @@ class RestController
             'args' => $this->intergroupMeetingController->getRegisterAttendeeArgs(),
         ]);
 
-        register_rest_route(self::NAMESPACE, '/intergroup-meetings/(?P<id>\d+)/unregister-group', [
+        register_rest_route(self::REST_NAMESPACE, '/intergroup-meetings/(?P<id>\d+)/unregister-group', [
             'methods' => 'POST',
             'allow_batch' => self::ALLOW_BATCH,
             'callback' => [$this->intergroupMeetingController, 'unregisterIntergroupMeetingAttendee'],
@@ -442,7 +442,7 @@ class RestController
             'args' => $this->intergroupMeetingController->getUnregisterAttendeeArgs(),
         ]);
 
-        register_rest_route(self::NAMESPACE, '/intergroup-meetings/(?P<id>\d+)/register-officer', [
+        register_rest_route(self::REST_NAMESPACE, '/intergroup-meetings/(?P<id>\d+)/register-officer', [
             'methods' => 'POST',
             'allow_batch' => self::ALLOW_BATCH,
             'callback' => [$this->intergroupMeetingController, 'registerIntergroupMeetingOfficer'],
@@ -450,7 +450,7 @@ class RestController
             'args' => $this->intergroupMeetingController->getRegisterOfficerArgs(),
         ]);
 
-        register_rest_route(self::NAMESPACE, '/intergroup-meetings/(?P<id>\d+)/unregister-officer', [
+        register_rest_route(self::REST_NAMESPACE, '/intergroup-meetings/(?P<id>\d+)/unregister-officer', [
             'methods' => 'POST',
             'allow_batch' => self::ALLOW_BATCH,
             'callback' => [$this->intergroupMeetingController, 'unregisterIntergroupMeetingOfficer'],
@@ -461,7 +461,7 @@ class RestController
 
     private function registerHealthRoute(): void
     {
-        register_rest_route(self::NAMESPACE, '/health', [
+        register_rest_route(self::REST_NAMESPACE, '/health', [
             'methods' => 'GET',
             'callback' => [$this, 'healthCheck'],
             'permission_callback' => '__return_true',
