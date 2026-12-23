@@ -9,16 +9,21 @@ if (!defined('ABSPATH')) {
     exit;
 }
 
+use DateTimeImmutable;
 use Integrity\Auth\AuditLogger;
 use Unity\Groups\Interfaces\GroupRepository;
 use Unity\Groups\Interfaces\GroupViewFactory;
 use Unity\IntergroupMeetings\Interfaces\IntergroupMeeting;
+use Unity\IntergroupMeetings\Interfaces\IntergroupMeetingFinder;
 use Unity\IntergroupMeetings\Interfaces\IntergroupMeetingRepository;
 use Unity\IntergroupMeetings\Interfaces\IntergroupMeetingGroupAttendanceRepository;
 use Unity\IntergroupMeetings\Interfaces\IntergroupMeetingOfficerAttendance;
 use Unity\IntergroupMeetings\Interfaces\IntergroupMeetingOfficerAttendanceRepository;
+use Unity\IntergroupMeetings\IntergroupMeetingQuery;
 use Unity\Members\Interfaces\Member;
+use Unity\Members\Interfaces\MemberFinder;
 use Unity\Members\Interfaces\MemberRepository;
+use Unity\Members\MemberQuery;
 use Unity\Plugin;
 use Unity\Positions\Interfaces\PositionViewFactory;
 use WP_REST_Request;
@@ -238,43 +243,21 @@ class IntergroupMeetingController
 
         try {
             $container = Plugin::getContainer();
-            $intergroupMeetingRepo = $container->get(IntergroupMeetingRepository::class);
-            $memberRepo = $container->get(MemberRepository::class);
-
-            $args = [
-                'posts_per_page' => $request->get_param('per_page'),
-                'paged' => $request->get_param('page'),
-            ];
+            $intergroupMeetingFinder = $container->get(IntergroupMeetingFinder::class);
+            $memberFinder = $container->get(MemberFinder::class);
 
             $dateFrom = $request->get_param('date_from');
             $dateTo = $request->get_param('date_to');
 
-            if ($dateFrom !== null || $dateTo !== null) {
-                $metaQuery = [];
-                if ($dateFrom !== null) {
-                    $dateFromFormatted = str_replace('-', '', $dateFrom);
-                    $metaQuery[] = [
-                        'key' => 'intergroup-meeting_date',
-                        'value' => $dateFromFormatted,
-                        'compare' => '>=',
-                    ];
-                }
-                if ($dateTo !== null) {
-                    $dateToFormatted = str_replace('-', '', $dateTo);
-                    $metaQuery[] = [
-                        'key' => 'intergroup-meeting_date',
-                        'value' => $dateToFormatted,
-                        'compare' => '<=',
-                    ];
-                }
-                if (count($metaQuery) > 1) {
-                    $metaQuery['relation'] = 'AND';
-                }
-                $args['meta_query'] = $metaQuery;
-            }
+            $query = new IntergroupMeetingQuery(
+                from: $dateFrom === null ? null : new DateTimeImmutable($dateFrom),
+                to: $dateTo === null ? null : new DateTimeImmutable($dateTo),
+                page: $this->pageAskedFor($request),
+            );
 
-            $intergroupMeetings = $intergroupMeetingRepo->findAll($args);
-            $total = $intergroupMeetingRepo->count($args);
+            $intergroupMeetings = $intergroupMeetingFinder->find($query);
+            // Across all pages: count() takes no notice of the page.
+            $total = $intergroupMeetingFinder->count($query);
 
             $perPage = (int) $request->get_param('per_page');
 
@@ -285,8 +268,8 @@ class IntergroupMeetingController
             }
             $allMemberIds = array_unique(array_filter($allMemberIds));
 
-            // Batch fetch all members at once using repository
-            $memberCache = $this->batchGetMembers($memberRepo, $allMemberIds);
+            // Batch fetch all members at once
+            $memberCache = $this->batchGetMembers($memberFinder, $allMemberIds);
 
             // Batch fetch officer attendance records keyed by position ID
             $officerAttendanceRepo = $container->get(IntergroupMeetingOfficerAttendanceRepository::class);
@@ -306,7 +289,7 @@ class IntergroupMeetingController
                 return $this->transformIntergroupMeetingWithCache($meeting, $memberCache, $officerAttendanceCache);
             }, $intergroupMeetings);
 
-            $this->logRequest($keyData['api_key_id'], $request, $args, 200, $startTime);
+            $this->logRequest($keyData['api_key_id'], $request, $this->listParams($request, 'date_from', 'date_to'), 200, $startTime);
 
             return $this->paginatedResponse(
                 $transformedMeetings,
@@ -344,9 +327,8 @@ class IntergroupMeetingController
             $this->logRequest($keyData['api_key_id'], $request, ['id' => $id], 200, $startTime);
 
             // Batch-fetch members for group attendee names
-            $memberRepo = $container->get(MemberRepository::class);
             $memberCache = $this->batchGetMembers(
-                $memberRepo,
+                $container->get(MemberFinder::class),
                 array_filter($intergroupMeeting->getGroupAttendees())
             );
 
@@ -912,22 +894,19 @@ class IntergroupMeetingController
     }
 
     /**
-     * Batch fetch members by IDs using repository.
+     * Batch fetch members by IDs.
      *
-     * @param MemberRepository $memberRepo
+     * @param MemberFinder $memberFinder
      * @param array<int> $memberIds
      * @return array<int, Member> Map of member ID to member object
      */
-    private function batchGetMembers(MemberRepository $memberRepo, array $memberIds): array
+    private function batchGetMembers(MemberFinder $memberFinder, array $memberIds): array
     {
         if (empty($memberIds)) {
             return [];
         }
 
-        $members = $memberRepo->findAll([
-            'post__in' => $memberIds,
-            'posts_per_page' => -1,
-        ]);
+        $members = $memberFinder->find(new MemberQuery(ids: $memberIds));
 
         $memberMap = [];
         foreach ($members as $member) {

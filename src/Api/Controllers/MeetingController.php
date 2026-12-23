@@ -11,7 +11,9 @@ if (!defined('ABSPATH')) {
 
 use Integrity\Auth\AuditLogger;
 use Unity\Meetings\Interfaces\Meeting;
+use Unity\Meetings\Interfaces\MeetingFinder;
 use Unity\Meetings\Interfaces\MeetingRepository;
+use Unity\Meetings\MeetingQuery;
 use Unity\Plugin;
 use WP_REST_Request;
 use WP_REST_Response;
@@ -96,75 +98,23 @@ class MeetingController
 
         try {
             $container = Plugin::getContainer();
-            $meetingRepo = $container->get(MeetingRepository::class);
-
-            // Build query args
-            $args = [
-                'posts_per_page' => $request->get_param('per_page'),
-                'paged' => $request->get_param('page'),
-            ];
+            $meetingFinder = $container->get(MeetingFinder::class);
 
             $groupId = $request->get_param('group_id');
-            if ($groupId !== null) {
-                $args['meta_query'] = $args['meta_query'] ?? [];
-                $args['meta_query'][] = [
-                    'key' => 'group_id',
-                    'value' => (int) $groupId,
-                    'compare' => '=',
-                ];
-            }
-
-            $search = $request->get_param('search');
-            if (!empty($search)) {
-                $args['s'] = $search;
-            }
-
-            // Get day parameter
             $day = $request->get_param('day');
             $online = $request->get_param('online');
 
-            // Determine which repository method to use based on filters
-            $meetings = [];
+            $query = new MeetingQuery(
+                search: (string) $request->get_param('search'),
+                groupId: $groupId === null ? null : (int) $groupId,
+                day: $day === null ? null : (int) $day,
+                online: $online === null ? null : in_array($online, ['true', '1', true], true),
+                page: $this->pageAskedFor($request),
+            );
 
-            if ($day !== null && $online !== null) {
-                $onlineFilter = in_array($online, ['true', '1', true], true);
-                $args['meta_query'] = $args['meta_query'] ?? [];
-                $args['meta_query'][] = [
-                    'key' => 'attendance_option',
-                    'value' => $onlineFilter ? 'online' : 'in_person',
-                    'compare' => '=',
-                ];
-                $meetings = $meetingRepo->findByDay((int) $day, $args);
-            } elseif ($day !== null) {
-                $meetings = $meetingRepo->findByDay((int) $day, $args);
-            } elseif ($online !== null) {
-                $onlineFilter = in_array($online, ['true', '1', true], true);
-                if ($onlineFilter) {
-                    $meetings = $meetingRepo->findOnline($args);
-                } else {
-                    $meetings = $meetingRepo->findInPerson($args);
-                }
-            } else {
-                $meetings = $meetingRepo->findAll($args);
-            }
-
-            // Get the true total across all pages
-            $countArgs = array_diff_key($args, ['posts_per_page' => 0, 'paged' => 0]);
-
-            if ($day !== null && $online !== null) {
-                $total = $meetingRepo->count($countArgs);
-            } elseif ($day !== null) {
-                $total = $meetingRepo->count($countArgs);
-            } elseif ($online !== null) {
-                $onlineFilter = in_array($online, ['true', '1', true], true);
-                if ($onlineFilter) {
-                    $total = count($meetingRepo->findOnline($countArgs));
-                } else {
-                    $total = count($meetingRepo->findInPerson($countArgs));
-                }
-            } else {
-                $total = $meetingRepo->count($countArgs);
-            }
+            $meetings = $meetingFinder->find($query);
+            // Across all pages: count() takes no notice of the page.
+            $total = $meetingFinder->count($query);
 
             // Transform to API response format
             $data = array_map([$this, 'transformMeeting'], $meetings);
@@ -250,22 +200,19 @@ class MeetingController
     }
 
     /**
-     * Batch fetch meetings by IDs using repository.
+     * Batch fetch meetings by IDs.
      *
-     * @param MeetingRepository $meetingRepo
+     * @param MeetingFinder $meetingFinder
      * @param array<int> $meetingIds
      * @return array<int, Meeting> Map of meeting ID to meeting object
      */
-    public function batchGetMeetings(MeetingRepository $meetingRepo, array $meetingIds): array
+    public function batchGetMeetings(MeetingFinder $meetingFinder, array $meetingIds): array
     {
         if (empty($meetingIds)) {
             return [];
         }
 
-        $meetings = $meetingRepo->findAll([
-            'post__in' => $meetingIds,
-            'posts_per_page' => -1,
-        ]);
+        $meetings = $meetingFinder->find(new MeetingQuery(ids: $meetingIds));
 
         $meetingMap = [];
         foreach ($meetings as $meeting) {

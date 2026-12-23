@@ -10,7 +10,9 @@ if (!defined('ABSPATH')) {
 }
 
 use Integrity\Auth\AuditLogger;
+use Unity\Groups\GroupQuery;
 use Unity\Groups\Interfaces\Group;
+use Unity\Groups\Interfaces\GroupFinder;
 use Unity\Groups\Interfaces\GroupRepository;
 use Unity\Meetings\Interfaces\Meeting;
 use Unity\Plugin;
@@ -85,42 +87,21 @@ class GroupController
 
         try {
             $container = Plugin::getContainer();
-            $groupRepo = $container->get(GroupRepository::class);
+            $groupFinder = $container->get(GroupFinder::class);
 
             $perPage = (int) $request->get_param('per_page');
             $page = (int) $request->get_param('page');
 
-            // Build query args
-            $args = [
-                    'posts_per_page' => $perPage,
-                    'paged' => $page,
-            ];
-
-            $search = $request->get_param('search');
-            if (!empty($search)) {
-                $args['s'] = $search;
-            }
-
-            // Filter by district at the query level so pagination
-            // and total counts are consistent.
             $districtId = $request->get_param('district_id');
-            if ($districtId !== null) {
-                $args['meta_query'] = [
-                        [
-                                'key'     => 'district_id',
-                                'value'   => $districtId,
-                                'compare' => '=',
-                                'type'    => 'NUMERIC',
-                        ],
-                ];
-            }
+            $query = new GroupQuery(
+                search: (string) $request->get_param('search'),
+                districtId: $districtId === null ? null : (int) $districtId,
+                page: $this->pageAskedFor($request),
+            );
 
-            // Get groups for the current page
-            $groups = $groupRepo->findAll($args);
-
-            // Get the true total across all pages (same filters, no pagination)
-            $countArgs = array_diff_key($args, ['posts_per_page' => 0, 'paged' => 0]);
-            $total = $groupRepo->count($countArgs);
+            $groups = $groupFinder->find($query);
+            // Across all pages: count() takes no notice of the page.
+            $total = $groupFinder->count($query);
 
             // Parse expand parameter
             $expandParam = $request->get_param('expand');
@@ -264,22 +245,19 @@ class GroupController
     }
 
     /**
-     * Batch fetch groups by IDs using repository.
+     * Batch fetch groups by IDs.
      *
-     * @param GroupRepository $groupRepo
+     * @param GroupFinder $groupFinder
      * @param array<int> $groupIds
      * @return array<int, Group> Map of group ID to group object
      */
-    public function batchGetGroups(GroupRepository $groupRepo, array $groupIds): array
+    public function batchGetGroups(GroupFinder $groupFinder, array $groupIds): array
     {
         if (empty($groupIds)) {
             return [];
         }
 
-        $groups = $groupRepo->findAll([
-                'post__in' => $groupIds,
-                'posts_per_page' => -1,
-        ]);
+        $groups = $groupFinder->find(new GroupQuery(ids: $groupIds));
 
         $groupMap = [];
         foreach ($groups as $group) {

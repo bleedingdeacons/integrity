@@ -36,7 +36,7 @@ Secure REST API bridge for the [Unity](https://github.com/bleedingdeacons/unity)
 |-----------|---------|
 | WordPress | 6.0+ |
 | PHP | 8.1+ |
-| Unity plugin | Installed and activated |
+| Unity plugin | 2.510.0 or later, with a TSML for Unity that supports it |
 | Scrutiny plugin | Installed and activated |
 | HTTPS | Strongly recommended (enforced by default) |
 

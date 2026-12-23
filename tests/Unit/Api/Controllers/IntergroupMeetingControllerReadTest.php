@@ -12,10 +12,14 @@ use Mockery;
 use Mockery\MockInterface;
 use Unity\Core\Interfaces\Container;
 use Unity\IntergroupMeetings\Interfaces\IntergroupMeeting;
+use Unity\IntergroupMeetings\Interfaces\IntergroupMeetingFinder;
 use Unity\IntergroupMeetings\Interfaces\IntergroupMeetingOfficerAttendance;
 use Unity\IntergroupMeetings\Interfaces\IntergroupMeetingOfficerAttendanceRepository;
 use Unity\IntergroupMeetings\Interfaces\IntergroupMeetingRepository;
+use Unity\Members\Interfaces\MemberFinder;
 use Unity\Members\Interfaces\MemberRepository;
+use Unity\Testing\Doubles\InMemoryIntergroupMeetingFinder;
+use Unity\Testing\Doubles\InMemoryMemberFinder;
 use Unity\Plugin as UnityPlugin;
 
 /*
@@ -31,12 +35,12 @@ use Unity\Plugin as UnityPlugin;
 covers(IntergroupMeetingController::class, ControllerTrait::class);
 
 /** @return IntergroupMeeting&MockInterface */
-function intergroupReadMeetingDouble(int $id = 1, array $groups = [], array $officers = [])
+function intergroupReadMeetingDouble(int $id = 1, array $groups = [], array $officers = [], string $date = '2026-07-01')
 {
     $m = Mockery::mock(IntergroupMeeting::class);
     $m->shouldReceive('getId')->andReturn($id);
     $m->shouldReceive('getTitle')->andReturn('July Intergroup');
-    $m->shouldReceive('getDate')->andReturn('2026-07-01');
+    $m->shouldReceive('getDate')->andReturn($date);
     $m->shouldReceive('getGroupAttendees')->andReturn($groups);
     $m->shouldReceive('getOfficersAttending')->andReturn($officers);
     $m->shouldReceive('getUpdated')->andReturn('2026-07-01 20:00:00');
@@ -52,6 +56,10 @@ beforeEach(function () {
     $container->shouldReceive('get')->with(IntergroupMeetingRepository::class)->andReturn($this->repo);
     $container->shouldReceive('get')->with(MemberRepository::class)->andReturn($this->memberRepo);
     $container->shouldReceive('get')->with(IntergroupMeetingOfficerAttendanceRepository::class)->andReturn($this->officerRepo);
+
+    $this->finder = new InMemoryIntergroupMeetingFinder();
+    $container->shouldReceive('get')->with(IntergroupMeetingFinder::class)->andReturnUsing(fn () => $this->finder);
+    $container->shouldReceive('get')->with(MemberFinder::class)->andReturn(new InMemoryMemberFinder());
 
     UnityPlugin::setInstance(UnityPlugin::create($container));
 
@@ -75,8 +83,7 @@ afterEach(function () {
 });
 
 it('returns a paginated list of meetings with no attendees', function () {
-    $this->repo->shouldReceive('findAll')->once()->andReturn([intergroupReadMeetingDouble(1)]);
-    $this->repo->shouldReceive('count')->once()->andReturn(1);
+    $this->finder = new InMemoryIntergroupMeetingFinder([intergroupReadMeetingDouble(1)]);
     $this->officerRepo->shouldReceive('findByIntergroupMeeting')->with(1)->andReturn([]);
 
     $response = $this->controller->getIntergroupMeetings(($this->makeRequest)());
@@ -98,9 +105,7 @@ it('resolves group names and officer records', function () {
     $officerRecord->shouldReceive('getPositionName')->andReturn('Chair');
 
     $meeting = intergroupReadMeetingDouble(1, [10], [7]);
-    $this->repo->shouldReceive('findAll')->once()->andReturn([$meeting]);
-    $this->repo->shouldReceive('count')->once()->andReturn(1);
-    $this->memberRepo->shouldReceive('findAll')->andReturn([]);
+    $this->finder = new InMemoryIntergroupMeetingFinder([$meeting]);
     $this->officerRepo->shouldReceive('findByIntergroupMeeting')->with(1)->andReturn([$officerRecord]);
 
     $response = $this->controller->getIntergroupMeetings(($this->makeRequest)());
@@ -111,21 +116,27 @@ it('resolves group names and officer records', function () {
         ->and($data['officers_attending'][0]['position_name'])->toBe('Chair');
 });
 
-it('applies date filters', function () {
-    $this->repo->shouldReceive('findAll')->once()->andReturn([]);
-    $this->repo->shouldReceive('count')->once()->andReturn(0);
+it('applies date filters, both ends included', function (array $dates, array $ids) {
+    $this->finder = new InMemoryIntergroupMeetingFinder([
+        intergroupReadMeetingDouble(1, date: '2026-06-30'),
+        intergroupReadMeetingDouble(2, date: '2026-07-01'),
+        intergroupReadMeetingDouble(3, date: '2026-07-02'),
+    ]);
+    $this->officerRepo->shouldReceive('findByIntergroupMeeting')->andReturn([]);
 
-    $response = $this->controller->getIntergroupMeetings(($this->makeRequest)([
-        'date_from' => '2026-01-01',
-        'date_to' => '2026-12-31',
-    ]));
+    $body = $this->controller->getIntergroupMeetings(($this->makeRequest)($dates))->get_data();
 
-    expect($response->get_status())->toBe(200)
-        ->and($response->get_data()['meta']['total'])->toBe(0);
-});
+    expect(array_column($body['data'], 'id'))->toBe($ids)
+        ->and($body['meta']['total'])->toBe(count($ids));
+})->with([
+    'from' => [['date_from' => '2026-07-01'], [2, 3]],
+    'to' => [['date_to' => '2026-07-01'], [1, 2]],
+    'between' => [['date_from' => '2026-07-01', 'date_to' => '2026-07-01'], [2]],
+]);
 
 it('returns 500 when listing meetings fails', function () {
-    $this->repo->shouldReceive('findAll')->andThrow(new \RuntimeException('boom'));
+    $this->finder = Mockery::mock(IntergroupMeetingFinder::class);
+    $this->finder->shouldReceive('find')->andThrow(new \RuntimeException('boom'));
 
     expect($this->controller->getIntergroupMeetings(($this->makeRequest)())->get_status())->toBe(500);
 });

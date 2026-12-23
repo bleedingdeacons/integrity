@@ -10,9 +10,13 @@ use Integrity\Auth\AuditLogger;
 use Mockery;
 use Mockery\MockInterface;
 use Unity\Core\Interfaces\Container;
+use Unity\Core\Page;
 use Unity\Locations\Interfaces\Location;
 use Unity\Meetings\Interfaces\Meeting;
+use Unity\Meetings\Interfaces\MeetingFinder;
 use Unity\Meetings\Interfaces\MeetingRepository;
+use Unity\Meetings\MeetingQuery;
+use Unity\Testing\Doubles\InMemoryMeetingFinder;
 use Unity\Plugin as UnityPlugin;
 
 /*
@@ -34,7 +38,7 @@ use Unity\Plugin as UnityPlugin;
 covers(MeetingController::class, ControllerTrait::class);
 
 /** @return Meeting&MockInterface */
-function meetingControllerMeetingDouble(int $id = 1, string $name = 'Morning')
+function meetingControllerMeetingDouble(int $id = 1, string $name = 'Morning', int $day = 1, bool $online = false)
 {
     $m = Mockery::mock(Meeting::class);
     $m->shouldReceive('getId')->andReturn($id);
@@ -42,13 +46,13 @@ function meetingControllerMeetingDouble(int $id = 1, string $name = 'Morning')
     $m->shouldReceive('getSlug')->andReturn('morning');
     $m->shouldReceive('getLocation')->andReturn(null);
     $m->shouldReceive('getUrl')->andReturn('');
-    $m->shouldReceive('getDay')->andReturn(1);
+    $m->shouldReceive('getDay')->andReturn($day);
     $m->shouldReceive('getDayOfWeek')->andReturn('Monday');
     $m->shouldReceive('getTime')->andReturn('07:00');
     $m->shouldReceive('getEndTime')->andReturn('08:00');
     $m->shouldReceive('getTypes')->andReturn(['O']);
     $m->shouldReceive('getState')->andReturn('active');
-    $m->shouldReceive('isOnline')->andReturn(false);
+    $m->shouldReceive('isOnline')->andReturn($online);
     $m->shouldReceive('getOnlineLink')->andReturn('');
     $m->shouldReceive('getOnlineNotes')->andReturn('');
     $m->shouldReceive('getContacts')->andReturn([]);
@@ -62,6 +66,8 @@ beforeEach(function () {
 
     $container = Mockery::mock(Container::class);
     $container->shouldReceive('get')->with(MeetingRepository::class)->andReturn($this->repo);
+    $this->finder = new InMemoryMeetingFinder();
+    $container->shouldReceive('get')->with(MeetingFinder::class)->andReturnUsing(fn () => $this->finder);
 
     UnityPlugin::setInstance(UnityPlugin::create($container));
 
@@ -87,11 +93,10 @@ afterEach(function () {
 });
 
 it('returns a paginated, transformed list of meetings', function () {
-    $this->repo->shouldReceive('findAll')->once()->andReturn([
+    $this->finder = new InMemoryMeetingFinder([
         meetingControllerMeetingDouble(1),
         meetingControllerMeetingDouble(2, 'Evening'),
     ]);
-    $this->repo->shouldReceive('count')->once()->andReturn(2);
 
     $response = $this->controller->getMeetings(($this->makeRequest)());
 
@@ -106,39 +111,52 @@ it('returns a paginated, transformed list of meetings', function () {
         ->and($data['meta']['page'])->toBe(1);
 });
 
-it('filters meetings by day', function () {
-    $this->repo->shouldReceive('findByDay')->once()->with(3, Mockery::type('array'))->andReturn([meetingControllerMeetingDouble()]);
-    $this->repo->shouldReceive('count')->once()->andReturn(1);
+it('filters meetings, and counts what it filtered', function (array $asked, array $ids) {
+    $this->finder = new InMemoryMeetingFinder([
+        meetingControllerMeetingDouble(1, 'Morning', 3, true),
+        meetingControllerMeetingDouble(2, 'Evening', 3),
+        meetingControllerMeetingDouble(3, 'Morning', 5),
+        meetingControllerMeetingDouble(4, 'Noon', 0),
+    ], [1 => 10, 2 => 11]);
 
-    $response = $this->controller->getMeetings(($this->makeRequest)(['day' => 3]));
+    $body = $this->controller->getMeetings(($this->makeRequest)($asked))->get_data();
 
-    expect($response->get_status())->toBe(200)
-        ->and($response->get_data()['data'])->toHaveCount(1);
+    expect(array_column($body['data'], 'id'))->toBe($ids)
+        ->and($body['meta']['total'])->toBe(count($ids));
+})->with([
+    'a day' => [['day' => 3], [1, 2]],
+    // 0 is a day, not the absence of one.
+    'Sunday' => [['day' => 0], [4]],
+    'online' => [['online' => 'true'], [1]],
+    'in person' => [['online' => 'false'], [2, 3, 4]],
+    'in person, as the route hands it on' => [['online' => false], [2, 3, 4]],
+    'online on a day' => [['online' => 'true', 'day' => 3], [1]],
+    'in person on a day' => [['online' => 'false', 'day' => 3], [2]],
+    'a group' => [['group_id' => 11], [2]],
+    'a name' => [['search' => 'morning'], [1, 3]],
+]);
+
+it('cuts the page after the filter, and totals every page', function () {
+    $this->finder = new InMemoryMeetingFinder(array_map(
+        static fn (int $id): object => meetingControllerMeetingDouble($id, 'Morning', 1, $id % 2 === 0),
+        range(1, 9)
+    ));
+
+    $body = $this->controller->getMeetings(($this->makeRequest)(['online' => 'true', 'page' => 2, 'per_page' => 3]))->get_data();
+
+    expect(array_column($body['data'], 'id'))->toBe([8])
+        ->and($body['meta'])->toBe(['total' => 4, 'page' => 2, 'per_page' => 3, 'total_pages' => 2]);
 });
 
-it('filters online meetings', function () {
-    // findOnline is called twice: once for the page, once for the count.
-    $this->repo->shouldReceive('findOnline')->twice()->andReturn([meetingControllerMeetingDouble()]);
-
-    $response = $this->controller->getMeetings(($this->makeRequest)(['online' => 'true']));
-
-    expect($response->get_status())->toBe(200)
-        ->and($response->get_data()['meta']['total'])->toBe(1);
-});
-
-it('filters in-person meetings', function () {
-    $this->repo->shouldReceive('findInPerson')->twice()->andReturn([
-        meetingControllerMeetingDouble(),
-        meetingControllerMeetingDouble(2),
-    ]);
-
-    $response = $this->controller->getMeetings(($this->makeRequest)(['online' => 'false']));
-
-    expect($response->get_data()['meta']['total'])->toBe(2);
+it('takes a page less than 1 as the first', function () {
+    // "0.5" passes validation, and absint() makes it 0.
+    expect($this->controller->getMeetings(($this->makeRequest)(['page' => 0]))->get_status())->toBe(200)
+        ->and($this->finder->asked)->toEqual([new MeetingQuery(page: new Page(1, 100))]);
 });
 
 it('returns 500 when the meeting repository fails', function () {
-    $this->repo->shouldReceive('findAll')->andThrow(new \RuntimeException('boom'));
+    $this->finder = Mockery::mock(MeetingFinder::class);
+    $this->finder->shouldReceive('find')->andThrow(new \RuntimeException('boom'));
 
     $response = $this->controller->getMeetings(($this->makeRequest)());
 
@@ -167,13 +185,11 @@ it('returns 404 when the meeting is missing', function () {
 });
 
 it('batch-gets meetings mapped by id and short-circuits on empty', function () {
-    expect($this->controller->batchGetMeetings($this->repo, []))->toBe([]);
+    expect($this->controller->batchGetMeetings($this->finder, []))->toBe([])
+        ->and($this->finder->asked)->toBe([]);
 
-    $this->repo->shouldReceive('findAll')->once()->andReturn([
-        meetingControllerMeetingDouble(3),
-        meetingControllerMeetingDouble(4),
-    ]);
-    $map = $this->controller->batchGetMeetings($this->repo, [3, 4]);
+    $finder = new InMemoryMeetingFinder(array_map(meetingControllerMeetingDouble(...), [3, 4, 5]));
+    $map = $this->controller->batchGetMeetings($finder, [3, 4]);
 
     expect(array_keys($map))->toBe([3, 4]);
 });

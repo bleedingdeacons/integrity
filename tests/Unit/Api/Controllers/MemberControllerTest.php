@@ -14,17 +14,23 @@ use Mockery;
 use Mockery\MockInterface;
 use Unity\Core\Interfaces\Container;
 use Unity\Groups\Interfaces\Group;
+use Unity\Groups\Interfaces\GroupFinder;
 use Unity\Groups\Interfaces\GroupRepository;
-use Unity\Meetings\Interfaces\MeetingRepository;
+use Unity\Meetings\Interfaces\MeetingFinder;
 use Unity\Members\Interfaces\Member;
 use Unity\Members\Interfaces\MemberFactory;
+use Unity\Members\Interfaces\MemberFinder;
 use Unity\Members\Interfaces\MemberRepository;
 use Unity\Members\Interfaces\MemberRevisor;
 use Unity\Members\PreferredContact;
 use Unity\Plugin as UnityPlugin;
 use Unity\Positions\Interfaces\Position;
-use Unity\Positions\Interfaces\PositionRepository;
+use Unity\Positions\Interfaces\PositionFinder;
 use Unity\PrivacyPolicies\Interfaces\PrivacyPolicyRepository;
+use Unity\Testing\Doubles\InMemoryGroupFinder;
+use Unity\Testing\Doubles\InMemoryMeetingFinder;
+use Unity\Testing\Doubles\InMemoryMemberFinder;
+use Unity\Testing\Doubles\InMemoryPositionFinder;
 
 /*
  * Tests for MemberController's REST handlers.
@@ -95,8 +101,6 @@ function memberReadPositionDouble(int $id, string $name): object
 beforeEach(function () {
     $this->memberRepo = Mockery::mock(MemberRepository::class);
     $this->groupRepo = Mockery::mock(GroupRepository::class);
-    $this->positionRepo = Mockery::mock(PositionRepository::class);
-    $this->meetingRepo = Mockery::mock(MeetingRepository::class);
     $this->revisor = Mockery::mock(MemberRevisor::class);
     $this->factory = Mockery::mock(MemberFactory::class);
     $this->policyRepo = Mockery::mock(PrivacyPolicyRepository::class);
@@ -104,11 +108,17 @@ beforeEach(function () {
     $container = Mockery::mock(Container::class);
     $container->shouldReceive('get')->with(MemberRepository::class)->andReturn($this->memberRepo);
     $container->shouldReceive('get')->with(GroupRepository::class)->andReturn($this->groupRepo);
-    $container->shouldReceive('get')->with(PositionRepository::class)->andReturn($this->positionRepo);
-    $container->shouldReceive('get')->with(MeetingRepository::class)->andReturn($this->meetingRepo);
     $container->shouldReceive('get')->with(MemberRevisor::class)->andReturn($this->revisor);
     $container->shouldReceive('get')->with(MemberFactory::class)->andReturn($this->factory);
     $container->shouldReceive('get')->with(PrivacyPolicyRepository::class)->andReturn($this->policyRepo);
+
+    $this->memberFinder = new InMemoryMemberFinder();
+    $this->groupFinder = new InMemoryGroupFinder();
+    $this->positionFinder = new InMemoryPositionFinder();
+    $container->shouldReceive('get')->with(MemberFinder::class)->andReturnUsing(fn () => $this->memberFinder);
+    $container->shouldReceive('get')->with(GroupFinder::class)->andReturnUsing(fn () => $this->groupFinder);
+    $container->shouldReceive('get')->with(PositionFinder::class)->andReturnUsing(fn () => $this->positionFinder);
+    $container->shouldReceive('get')->with(MeetingFinder::class)->andReturn(new InMemoryMeetingFinder());
 
     UnityPlugin::setInstance(UnityPlugin::create($container));
 
@@ -130,8 +140,7 @@ afterEach(function () {
 // ─── getMembers ─────────────────────────────────────────────────
 describe('getMembers', function () {
     it('masks contact details without the clear permission', function () {
-        $this->memberRepo->shouldReceive('findAll')->once()->andReturn([memberReadMemberDouble()]);
-        $this->memberRepo->shouldReceive('count')->once()->andReturn(1);
+        $this->memberFinder = new InMemoryMemberFinder([memberReadMemberDouble()]);
 
         $response = $this->controller->getMembers(memberReadRequest());
 
@@ -145,11 +154,10 @@ describe('getMembers', function () {
 
     it('resolves related group and position names', function () {
         $member = memberReadMemberDouble(['getHomeGroup' => 5, 'getIntergroupPosition' => 7]);
-        $this->memberRepo->shouldReceive('findAll')->once()->andReturn([$member]);
-        $this->memberRepo->shouldReceive('count')->once()->andReturn(1);
+        $this->memberFinder = new InMemoryMemberFinder([$member]);
 
-        $this->groupRepo->shouldReceive('findAll')->once()->andReturn([memberReadGroupDouble(5, 'Tuesday Group')]);
-        $this->positionRepo->shouldReceive('findAll')->once()->andReturn([memberReadPositionDouble(7, 'Chair')]);
+        $this->groupFinder = new InMemoryGroupFinder([memberReadGroupDouble(5, 'Tuesday Group')]);
+        $this->positionFinder = new InMemoryPositionFinder([memberReadPositionDouble(7, 'Chair')]);
 
         $response = $this->controller->getMembers(memberReadRequest());
         $data = $response->get_data()['data'][0];
@@ -161,8 +169,7 @@ describe('getMembers', function () {
     });
 
     it('returns clear contact details with permission', function () {
-        $this->memberRepo->shouldReceive('findAll')->once()->andReturn([memberReadMemberDouble()]);
-        $this->memberRepo->shouldReceive('count')->once()->andReturn(1);
+        $this->memberFinder = new InMemoryMemberFinder([memberReadMemberDouble()]);
 
         $response = $this->controller->getMembers(memberReadRequest([
             '_integrity_key_data' => ['api_key_id' => 1, 'permissions' => ['members:clear']],
@@ -176,8 +183,7 @@ describe('getMembers', function () {
      * the mobile is — and unmasked by the same permission.
      */
     it('masks the landline without the clear permission', function () {
-        $this->memberRepo->shouldReceive('findAll')->once()->andReturn([memberReadMemberDouble()]);
-        $this->memberRepo->shouldReceive('count')->once()->andReturn(1);
+        $this->memberFinder = new InMemoryMemberFinder([memberReadMemberDouble()]);
 
         $row = $this->controller->getMembers(memberReadRequest())->get_data()['data'][0];
 
@@ -187,8 +193,7 @@ describe('getMembers', function () {
     });
 
     it('returns the landline in the clear with permission', function () {
-        $this->memberRepo->shouldReceive('findAll')->once()->andReturn([memberReadMemberDouble()]);
-        $this->memberRepo->shouldReceive('count')->once()->andReturn(1);
+        $this->memberFinder = new InMemoryMemberFinder([memberReadMemberDouble()]);
 
         $response = $this->controller->getMembers(memberReadRequest([
             '_integrity_key_data' => ['api_key_id' => 1, 'permissions' => ['members:clear']],
@@ -203,10 +208,9 @@ describe('getMembers', function () {
      * the two numbers to ring.
      */
     it('returns the preferred contact in the clear without permission', function () {
-        $this->memberRepo->shouldReceive('findAll')->once()->andReturn([
+        $this->memberFinder = new InMemoryMemberFinder([
             memberReadMemberDouble(['getPreferredContact' => PreferredContact::Landline]),
         ]);
-        $this->memberRepo->shouldReceive('count')->once()->andReturn(1);
 
         $row = $this->controller->getMembers(memberReadRequest())->get_data()['data'][0];
 
@@ -214,7 +218,8 @@ describe('getMembers', function () {
     });
 
     it('returns 500 on failure', function () {
-        $this->memberRepo->shouldReceive('findAll')->andThrow(new \RuntimeException('boom'));
+        $this->memberFinder = Mockery::mock(MemberFinder::class);
+        $this->memberFinder->shouldReceive('find')->andThrow(new \RuntimeException('boom'));
 
         $response = $this->controller->getMembers(memberReadRequest());
 

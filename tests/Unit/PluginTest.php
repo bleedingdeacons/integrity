@@ -12,6 +12,7 @@ use Integrity\Plugin;
 use Mockery;
 use ReflectionClass;
 use Unity\Core\Interfaces\Container;
+use Unity\Meetings\Interfaces\MeetingFinder;
 
 /*
  * Unit tests for Plugin class
@@ -48,6 +49,7 @@ beforeEach(function () {
     // class. The exact set is Plugin's business, not this test's, so
     // accept any registration.
     $this->container->shouldReceive('register')->andReturnNull();
+    $this->container->shouldReceive('has')->andReturnTrue()->byDefault();
 });
 
 afterEach(function () {
@@ -73,7 +75,8 @@ it('registers the rest_api_init action on init', function () {
     // WP_REST_Server's constructor, before that action fires.
     $this->assertFilterAdded('rest_get_max_batch_size', [\Integrity\Api\RestController::class, 'raiseBatchLimit']);
 
-    expect(Plugin::getContainer())->toBe($this->container);
+    expect(Plugin::getContainer())->toBe($this->container)
+        ->and(\Brain\Monkey\Actions\has('admin_notices'))->toBeFalse();
 });
 
 it('registers the admin hooks on init when is_admin', function () {
@@ -90,6 +93,18 @@ it('registers the admin hooks on init when is_admin', function () {
     Plugin::init($this->container);
 
     expect(Plugin::getContainer())->toBe($this->container);
+});
+
+it('says so when the site cannot answer lists, and serves the rest', function () {
+    WpState::$isAdmin = false;
+    $this->container->shouldReceive('has')->andReturnUsing(static fn (string $id): bool => $id !== MeetingFinder::class);
+
+    Plugin::init($this->container);
+
+    $this->assertActionAdded('rest_api_init');
+    expect(\Brain\Monkey\Actions\has('admin_notices'))->toBeTrue()
+        ->and(array_column(array_filter(WpState::$logs, static fn (array $log): bool => $log[1] === 'error'), 3))
+        ->toBe([['missing' => [MeetingFinder::class]]]);
 });
 
 it('only initialises once', function () {

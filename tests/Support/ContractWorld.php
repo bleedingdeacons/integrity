@@ -19,10 +19,12 @@ use Mockery;
 use ReflectionMethod;
 use Unity\Contacts\Interfaces\Contact;
 use Unity\Groups\Interfaces\Group;
+use Unity\Groups\Interfaces\GroupFinder;
 use Unity\Groups\Interfaces\GroupRepository;
 use Unity\Groups\Interfaces\GroupView;
 use Unity\Groups\Interfaces\GroupViewFactory;
 use Unity\IntergroupMeetings\Interfaces\IntergroupMeeting;
+use Unity\IntergroupMeetings\Interfaces\IntergroupMeetingFinder;
 use Unity\IntergroupMeetings\Interfaces\IntergroupMeetingGroupAttendance;
 use Unity\IntergroupMeetings\Interfaces\IntergroupMeetingGroupAttendanceFactory;
 use Unity\IntergroupMeetings\Interfaces\IntergroupMeetingGroupAttendanceRepository;
@@ -30,13 +32,16 @@ use Unity\IntergroupMeetings\Interfaces\IntergroupMeetingOfficerAttendance;
 use Unity\IntergroupMeetings\Interfaces\IntergroupMeetingOfficerAttendanceFactory;
 use Unity\IntergroupMeetings\Interfaces\IntergroupMeetingOfficerAttendanceRepository;
 use Unity\IntergroupMeetings\Interfaces\IntergroupMeetingRepository;
+use Unity\Meetings\Interfaces\MeetingFinder;
 use Unity\Meetings\Interfaces\MeetingRepository;
 use Unity\Members\Interfaces\Member;
 use Unity\Members\Interfaces\MemberFactory;
+use Unity\Members\Interfaces\MemberFinder;
 use Unity\Members\Interfaces\MemberRepository;
 use Unity\Members\Interfaces\MemberRevisor;
 use Unity\Members\PreferredContact;
 use Unity\Plugin as UnityPlugin;
+use Unity\Positions\Interfaces\PositionFinder;
 use Unity\Positions\Interfaces\PositionRepository;
 use Unity\Positions\Interfaces\PositionView;
 use Unity\Positions\Interfaces\PositionViewFactory;
@@ -44,6 +49,11 @@ use Unity\PrivacyPolicies\Interfaces\PrivacyPolicy;
 use Unity\PrivacyPolicies\Interfaces\PrivacyPolicyRepository;
 use Unity\Testing\Doubles\FakeContainer;
 use Unity\Testing\Doubles\GroupStub;
+use Unity\Testing\Doubles\InMemoryGroupFinder;
+use Unity\Testing\Doubles\InMemoryIntergroupMeetingFinder;
+use Unity\Testing\Doubles\InMemoryMeetingFinder;
+use Unity\Testing\Doubles\InMemoryMemberFinder;
+use Unity\Testing\Doubles\InMemoryPositionFinder;
 use Unity\Testing\Doubles\LocationStub;
 use Unity\Testing\Doubles\MeetingStub;
 use Unity\Testing\Doubles\MemberStub;
@@ -377,13 +387,14 @@ final class ContractWorld
         $groupRepo = Mockery::mock(GroupRepository::class);
         $positionRepo = Mockery::mock(PositionRepository::class);
         $meetingRepo = Mockery::mock(MeetingRepository::class);
+        $meetings = [201 => $inPerson, 202 => $online];
         $intergroupMeetingRepo = Mockery::mock(IntergroupMeetingRepository::class);
         $intergroupMeetingRepo->allows(['save' => true]);
         $memberRepo = Mockery::mock(MemberRepository::class);
 
         $this->answerFrom($groupRepo, static fn (): array => $groups);
         $this->answerFrom($positionRepo, static fn (): array => $positions);
-        $this->answerFrom($meetingRepo, static fn (): array => [201 => $inPerson, 202 => $online]);
+        $this->answerFrom($meetingRepo, static fn (): array => $meetings);
         $this->answerFrom($intergroupMeetingRepo, static fn (): array => $intergroupMeetings);
         $this->answerFrom($memberRepo, fn (): array => $this->memberList());
 
@@ -442,6 +453,11 @@ final class ContractWorld
         });
 
         return [
+            GroupFinder::class => new InMemoryGroupFinder($groups),
+            PositionFinder::class => new InMemoryPositionFinder($positions),
+            MeetingFinder::class => new InMemoryMeetingFinder($meetings),
+            MemberFinder::class => new InMemoryMemberFinder($this->memberList()),
+            IntergroupMeetingFinder::class => new InMemoryIntergroupMeetingFinder($intergroupMeetings),
             GroupRepository::class => $groupRepo,
             PositionRepository::class => $positionRepo,
             MeetingRepository::class => $meetingRepo,
@@ -460,25 +476,13 @@ final class ContractWorld
     }
 
     /**
-     * findById(), findAll() and count() over a list, paged as WP_Query pages.
+     * findById() over a list.
      *
      * @param callable(): array<int, object> $all
      */
     private function answerFrom(Mockery\MockInterface $repository, callable $all): void
     {
         $repository->shouldReceive('findById')->andReturnUsing(static fn (int $id): ?object => $all()[$id] ?? null);
-        $repository->shouldReceive('count')->andReturnUsing(static fn (): int => count($all()));
-        $repository->shouldReceive('findAll')->andReturnUsing(static function (array $args = []) use ($all): array {
-            $found = $all();
-            if (isset($args['post__in'])) {
-                $found = array_intersect_key($found, array_flip($args['post__in']));
-            }
-            $perPage = (int) ($args['posts_per_page'] ?? -1);
-
-            return $perPage < 1
-                ? array_values($found)
-                : array_slice(array_values($found), ((int) ($args['paged'] ?? 1) - 1) * $perPage, $perPage);
-        });
     }
 
     /**

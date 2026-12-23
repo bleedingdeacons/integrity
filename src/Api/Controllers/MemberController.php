@@ -10,19 +10,24 @@ if (!defined('ABSPATH')) {
 }
 
 use Integrity\Auth\AuditLogger;
+use Psr\Container\ContainerInterface;
 use Integrity\Utils\Mask;
 use Unity\Groups\Interfaces\Group;
+use Unity\Groups\Interfaces\GroupFinder;
 use Unity\Groups\Interfaces\GroupRepository;
 use Unity\Meetings\Interfaces\Meeting;
-use Unity\Meetings\Interfaces\MeetingRepository;
+use Unity\Meetings\Interfaces\MeetingFinder;
 use Unity\Members\Interfaces\Member;
 use Unity\Members\Interfaces\MemberFactory;
+use Unity\Members\Interfaces\MemberFinder;
 use Unity\Members\Interfaces\MemberRepository;
 use Unity\Members\Interfaces\MemberRevisor;
+use Unity\Members\MemberQuery;
 use Unity\Members\PreferredContact;
 use Unity\Plugin;
 use Unity\Positions\Interfaces\Position;
-use Unity\Positions\Interfaces\PositionRepository;
+use Unity\Positions\Interfaces\PositionFinder;
+use Unity\Positions\PositionQuery;
 use Unity\PrivacyPolicies\Interfaces\PrivacyPolicyRepository;
 use WP_REST_Request;
 use WP_REST_Response;
@@ -299,34 +304,19 @@ class MemberController
 
         try {
             $container = Plugin::getContainer();
-            $memberRepo = $container->get(MemberRepository::class);
-            $groupRepo = $container->get(GroupRepository::class);
-            $positionRepo = $container->get(PositionRepository::class);
-            $meetingRepo = $container->get(MeetingRepository::class);
-
-            $args = [
-                'posts_per_page' => $request->get_param('per_page'),
-                'paged' => $request->get_param('page'),
-            ];
-
-            $search = $request->get_param('search');
-            if (!empty($search)) {
-                $args['s'] = $search;
-            }
+            $memberFinder = $container->get(MemberFinder::class);
+            [$groupFinder, $positionFinder, $meetingFinder] = $this->relatedFinders($container);
 
             $homeGroupId = $request->get_param('home_group_id');
-            if ($homeGroupId !== null) {
-                $args['meta_query'] = [
-                    [
-                        'key' => 'home_group',
-                        'value' => $homeGroupId,
-                        'compare' => '=',
-                    ],
-                ];
-            }
+            $query = new MemberQuery(
+                search: (string) $request->get_param('search'),
+                homeGroupId: $homeGroupId === null ? null : (int) $homeGroupId,
+                page: $this->pageAskedFor($request),
+            );
 
-            $members = $memberRepo->findAll($args);
-            $total = $memberRepo->count($args);
+            $members = $memberFinder->find($query);
+            // Across all pages: count() takes no notice of the page.
+            $total = $memberFinder->count($query);
 
             $perPage = (int) $request->get_param('per_page');
 
@@ -349,10 +339,10 @@ class MemberController
                 }
             }
 
-            // Batch fetch using repositories
-            $groupCache = $this->groupController->batchGetGroups($groupRepo, array_unique($groupIds));
-            $positionCache = $this->positionController->batchGetPositions($positionRepo, array_unique($positionIds));
-            $meetingCache = $this->meetingController->batchGetMeetings($meetingRepo, array_unique($meetingIds));
+            // Batch fetch what they refer to
+            $groupCache = $this->groupController->batchGetGroups($groupFinder, array_unique($groupIds));
+            $positionCache = $this->positionController->batchGetPositions($positionFinder, array_unique($positionIds));
+            $meetingCache = $this->meetingController->batchGetMeetings($meetingFinder, array_unique($meetingIds));
 
             // Transform with cached data
             $clear = $this->hasClearPermission($keyData);
@@ -360,7 +350,7 @@ class MemberController
                 return $this->transformMemberWithCache($member, $groupCache, $positionCache, $meetingCache, $clear);
             }, $members);
 
-            $this->logRequest($keyData['api_key_id'], $request, $args, 200, $startTime);
+            $this->logRequest($keyData['api_key_id'], $request, $this->listParams($request, 'search', 'home_group_id'), 200, $startTime);
 
             return $this->paginatedResponse(
                 $transformedMembers,
@@ -399,25 +389,11 @@ class MemberController
 
             $this->logRequest($keyData['api_key_id'], $request, ['id' => $id], 200, $startTime);
 
-            // Resolve related entities in one pass
-            $groupRepo = $container->get(GroupRepository::class);
-            $positionRepo = $container->get(PositionRepository::class);
-            $meetingRepo = $container->get(MeetingRepository::class);
-
-            $groupCache = $this->groupController->batchGetGroups($groupRepo, $member->getHomeGroup() > 0 ? [$member->getHomeGroup()] : []);
-            $positionCache = $this->positionController->batchGetPositions($positionRepo, $member->getIntergroupPosition() > 0 ? [$member->getIntergroupPosition()] : []);
-            $meetingPo = $member->getMeetingPO();
-            $meetingCache = $this->meetingController->batchGetMeetings($meetingRepo, is_numeric($meetingPo) && (int) $meetingPo > 0 ? [(int) $meetingPo] : []);
-
-            return $this->successResponse(
-                $this->transformMemberWithCache(
-                    $member,
-                    $groupCache,
-                    $positionCache,
-                    $meetingCache,
-                    $this->hasClearPermission($keyData)
-                )
-            );
+            return $this->successResponse($this->buildMemberResponse(
+                $this->relatedFinders($container),
+                $member,
+                $this->hasClearPermission($keyData)
+            ));
         } catch (\Throwable $e) {
             \Integrity\Plugin::logError('Integrity: getMember error: ' . $e->getMessage(), ['exception' => $e->getMessage(), 'trace' => $e->getTraceAsString()]);
 
@@ -437,6 +413,8 @@ class MemberController
 
         try {
             $container = Plugin::getContainer();
+            // Before anything is saved, so that a write either answers or did nothing.
+            $related = $this->relatedFinders($container);
             $memberRepo = $container->get(MemberRepository::class);
             $memberRevisor = $container->get(MemberRevisor::class);
 
@@ -468,12 +446,8 @@ class MemberController
                 : $existingMember->getIntergroupPosition();
 
             if ($request->has_param('intergroup_position_id') && $intergroupPositionId > 0) {
-                $positionRepo = $container->get(PositionRepository::class);
-                $positions = $positionRepo->findAll([
-                    'post__in' => [$intergroupPositionId],
-                    'posts_per_page' => 1,
-                ]);
-                if (empty($positions)) {
+                $positionFinder = $container->get(PositionFinder::class);
+                if ($positionFinder->count(new PositionQuery(ids: [$intergroupPositionId])) === 0) {
                     $this->logRequest($keyData['api_key_id'], $request, ['id' => $id, 'intergroup_position_id' => $intergroupPositionId], 422, $startTime);
 
                     return $this->errorResponse('invalid_intergroup_position', 'The specified intergroup position does not exist', 422);
@@ -570,7 +544,7 @@ class MemberController
             $returnMember = $savedMember ?? $updatedMember;
 
             return $this->successResponse(
-                $this->buildMemberResponse($container, $returnMember, $clear)
+                $this->buildMemberResponse($related, $returnMember, $clear)
             );
         } catch (\Throwable $e) {
             \Integrity\Plugin::logError('Integrity: updateMember error: ' . $e->getMessage(), ['exception' => $e->getMessage(), 'trace' => $e->getTraceAsString()]);
@@ -590,6 +564,8 @@ class MemberController
 
         try {
             $container = Plugin::getContainer();
+            // Before anything is saved, so that a write either answers or did nothing.
+            $related = $this->relatedFinders($container);
             $memberRepo = $container->get(MemberRepository::class);
             $memberFactory = $container->get(MemberFactory::class);
 
@@ -625,12 +601,8 @@ class MemberController
             }
 
             if ($intergroupPositionId > 0) {
-                $positionRepo = $container->get(PositionRepository::class);
-                $positions = $positionRepo->findAll([
-                    'post__in' => [$intergroupPositionId],
-                    'posts_per_page' => 1,
-                ]);
-                if (empty($positions)) {
+                $positionFinder = $container->get(PositionFinder::class);
+                if ($positionFinder->count(new PositionQuery(ids: [$intergroupPositionId])) === 0) {
                     $this->logRequest($keyData['api_key_id'], $request, ['intergroup_position_id' => $intergroupPositionId], 422, $startTime);
 
                     return $this->errorResponse('invalid_intergroup_position', 'The specified intergroup position does not exist', 422);
@@ -704,7 +676,7 @@ class MemberController
 
             return new WP_REST_Response([
                 'success' => true,
-                'data' => $this->buildMemberResponse($container, $returnMember, $this->hasClearPermission($keyData)),
+                'data' => $this->buildMemberResponse($related, $returnMember, $this->hasClearPermission($keyData)),
             ], 201);
         } catch (\Throwable $e) {
             \Integrity\Plugin::logError('Integrity: createMember error: ' . $e->getMessage(), ['exception' => $e->getMessage(), 'trace' => $e->getTraceAsString()]);
@@ -847,6 +819,8 @@ class MemberController
 
         try {
             $container = Plugin::getContainer();
+            // Before anything is saved, so that a write either answers or did nothing.
+            $related = $this->relatedFinders($container);
             $memberRepo = $container->get(MemberRepository::class);
             $memberRevisor = $container->get(MemberRevisor::class);
 
@@ -975,7 +949,7 @@ class MemberController
             );
 
             return $this->successResponse(
-                $this->buildMemberResponse($container, $returnMember, $this->hasClearPermission($keyData))
+                $this->buildMemberResponse($related, $returnMember, $this->hasClearPermission($keyData))
             );
         } catch (\Throwable $e) {
             \Integrity\Plugin::logError('Integrity: recordCompliance error: ' . $e->getMessage(), ['exception' => $e->getMessage(), 'trace' => $e->getTraceAsString()]);
@@ -1010,25 +984,37 @@ class MemberController
     }
 
     /**
+     * What a member's group, position and meeting are read through.
+     *
+     * @return array{0: GroupFinder, 1: PositionFinder, 2: MeetingFinder}
+     */
+    private function relatedFinders(ContainerInterface $container): array
+    {
+        return [
+            $container->get(GroupFinder::class),
+            $container->get(PositionFinder::class),
+            $container->get(MeetingFinder::class),
+        ];
+    }
+
+    /**
      * Build a full member response with resolved relationships.
      *
-     * @param \Psr\Container\ContainerInterface $container
+     * @param array{0: GroupFinder, 1: PositionFinder, 2: MeetingFinder} $related From relatedFinders()
      * @param Member $member
      * @param bool $clear If true, return personal_email and the two numbers
      *                    unmasked. Requires the `members:clear` permission
      *                    on the calling key; resolved by the caller.
      * @return array<string, mixed>
      */
-    private function buildMemberResponse($container, Member $member, bool $clear = false): array
+    private function buildMemberResponse(array $related, Member $member, bool $clear = false): array
     {
-        $groupRepo = $container->get(GroupRepository::class);
-        $positionRepo = $container->get(PositionRepository::class);
-        $meetingRepo = $container->get(MeetingRepository::class);
+        [$groupFinder, $positionFinder, $meetingFinder] = $related;
 
-        $groupCache = $this->groupController->batchGetGroups($groupRepo, $member->getHomeGroup() > 0 ? [$member->getHomeGroup()] : []);
-        $positionCache = $this->positionController->batchGetPositions($positionRepo, $member->getIntergroupPosition() > 0 ? [$member->getIntergroupPosition()] : []);
+        $groupCache = $this->groupController->batchGetGroups($groupFinder, $member->getHomeGroup() > 0 ? [$member->getHomeGroup()] : []);
+        $positionCache = $this->positionController->batchGetPositions($positionFinder, $member->getIntergroupPosition() > 0 ? [$member->getIntergroupPosition()] : []);
         $meetingPo = $member->getMeetingPO();
-        $meetingCache = $this->meetingController->batchGetMeetings($meetingRepo, is_numeric($meetingPo) && (int) $meetingPo > 0 ? [(int) $meetingPo] : []);
+        $meetingCache = $this->meetingController->batchGetMeetings($meetingFinder, is_numeric($meetingPo) && (int) $meetingPo > 0 ? [(int) $meetingPo] : []);
 
         return $this->transformMemberWithCache($member, $groupCache, $positionCache, $meetingCache, $clear);
     }

@@ -12,6 +12,7 @@ if (!defined('ABSPATH')) {
 use Integrity\Auth\AuditLogger;
 use Integrity\Utils\Mask;
 use Unity\Contacts\Interfaces\Contact;
+use Unity\Core\Page;
 use Unity\Locations\Interfaces\Location;
 use WP_REST_Request;
 use WP_REST_Response;
@@ -59,6 +60,39 @@ trait ControllerTrait
             $statusCode,
             microtime(true) - $startTime
         );
+    }
+
+    /**
+     * The page of a list a request asks for.
+     *
+     * "0.5" passes the routes' validation and is 0 once made a whole number,
+     * which has always meant 1.
+     */
+    protected function pageAskedFor(WP_REST_Request $request): Page
+    {
+        return new Page(
+            max(1, (int) $request->get_param('page')),
+            max(1, (int) $request->get_param('per_page'))
+        );
+    }
+
+    /**
+     * What a list request asked for, for the request log, under the API's own
+     * parameter names. Filters left out are left out here too.
+     *
+     * @return array<string, mixed>
+     */
+    protected function listParams(WP_REST_Request $request, string ...$filters): array
+    {
+        $params = [];
+        foreach (['per_page', 'page', ...$filters] as $name) {
+            $value = $request->get_param($name);
+            if ($value !== null && $value !== '') {
+                $params[$name] = $value;
+            }
+        }
+
+        return $params;
     }
 
     /**
