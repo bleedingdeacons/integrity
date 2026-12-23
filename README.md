@@ -392,6 +392,30 @@ The suite covers the REST controllers (Groups, Meetings, Members, Positions
 and Intergroup Meetings — driven through a mock Unity container) and the
 auth layer (API-key manager, rate limiter, audit logger and value masking).
 
+### The API contract
+
+`tests/fixtures/contract` holds one JSON file per request that the clients
+make: the request, and the whole answer. `ContractTest` sends each request
+through the real routes and controllers and compares the answer with the file,
+values included. `limits.json` pins the largest `per_page` and batch size.
+
+[integrity-sharp](https://github.com/bleedingdeacons/integrity-sharp) and
+[Register](https://github.com/bleedingdeacons/register) commit the same files,
+and their tests read them. When a change here alters an answer:
+
+1. Correct the fixture, by hand, so the change is seen.
+2. Copy the folder over `TheBleedingDeacons.Unity.Tests/Fixtures` in
+   integrity-sharp and `TheBleedingDeacons.Unity.Intergroup.Tests/Fixtures` in
+   Register, and run their tests.
+
+**Nothing here notices if step 2 is forgotten.** Both C# repositories have a
+test that compares their copy with this one, but it needs this repository
+checked out beside theirs, so it runs on a developer's machine and is skipped
+in CI. The data is invented; keep it that way.
+
+Not covered: `/health`, `/meetings`, the single-item `GET`s, and what WordPress
+itself answers (the batch envelope, and the 400 for a refused argument).
+
 Line coverage is reported to [Coveralls](https://coveralls.io/github/bleedingdeacons/integrity?branch=main)
 on every CI run — see the coverage badge at the top of this file.
 
