@@ -46,6 +46,9 @@ class RestController
 
     private const REST_NAMESPACE = 'integrity/v1';
 
+    /** The permission that grants every scope. */
+    private const ALL_PERMISSIONS = '*';
+
     /**
      * The scope each `expand` value reaches, keyed by the value itself.
      *
@@ -634,14 +637,14 @@ class RestController
         // actually reaches, not just the one its path implies — see
         // expansionPermissions().
         $requiredPermissions = array_merge(
-            array_filter([$this->getRequiredPermission($route)]),
+            [$this->getRequiredPermission($route)],
             $this->expansionPermissions($request)
         );
 
         foreach ($requiredPermissions as $requiredPermission) {
             if (
                 in_array($requiredPermission, $keyData['permissions'], true)
-                || in_array('*', $keyData['permissions'], true)
+                || in_array(self::ALL_PERMISSIONS, $keyData['permissions'], true)
             ) {
                 continue;
             }
@@ -658,7 +661,7 @@ class RestController
             );
         }
 
-        $requiredPermission = $requiredPermissions[0] ?? null;
+        $requiredPermission = $requiredPermissions[0];
 
         // Store key data for use in controller callbacks (cast id to int for type safety)
         $keyData['api_key_id'] = $apiKeyId;
@@ -892,9 +895,20 @@ class RestController
 
     /**
      * Get required permission for an endpoint.
+     *
+     * WordPress matches routes without regard to case, so `/MEMBERS` reaches
+     * the members handler and has to need the same scope as `/members`. The
+     * route is lower-cased before it is compared for that reason.
+     *
+     * A route recognised by none of the checks needs the wildcard. It used to
+     * need nothing, which is how a differently cased route got past every
+     * scope; a route added here without a scope is now refused to a limited
+     * key until it is given one.
      */
-    private function getRequiredPermission(string $endpoint): ?string
+    private function getRequiredPermission(string $endpoint): string
     {
+        $endpoint = strtolower($endpoint);
+
         // Check registration endpoints before general intergroup-meetings (more specific first)
         if (
             strpos($endpoint, '/intergroup-meetings') !== false
@@ -931,7 +945,7 @@ class RestController
             return 'positions:read';
         }
 
-        return null;
+        return self::ALL_PERMISSIONS;
     }
 
     /**

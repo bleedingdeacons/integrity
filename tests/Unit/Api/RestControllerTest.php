@@ -201,6 +201,99 @@ it('still lets a wildcard key reach an expansion', function () {
     expect(($this->authorise)($request, ['*']))->toBeTrue();
 });
 
+// ── Auth: route case ───────────────────────────────────────────────
+/*
+ * WordPress matches a route without regard to case, so every one of these
+ * reaches the same handler as its lower-case spelling. The check compared
+ * them exactly, recognised none, and asked for no scope at all: a key limited
+ * to groups:read was given the member list at /MEMBERS.
+ */
+it('needs the same scope however the route is cased', function (string $route, string $scope) {
+    $request = fn (): object => $this->createMockRequest(
+        ['_route' => $route],
+        ['Authorization' => 'Bearer int_' . str_repeat('a', 64)]
+    );
+
+    $refused = ($this->authorise)($request(), ['health:read']);
+
+    expect($refused)->toBeInstanceOf(\WP_Error::class)
+        ->and($refused->get_error_code())->toEqual('insufficient_permissions')
+        ->and($refused->get_error_message())->toContain($scope);
+})->with([
+    'members, upper case'       => ['/integrity/v1/MEMBERS', 'members:read'],
+    'members, one letter'       => ['/integrity/v1/Members/12', 'members:read'],
+    'namespace too'             => ['/INTEGRITY/V1/members', 'members:read'],
+    'creating a member'         => ['/integrity/v1/members/CREATE', 'members:write'],
+    'updating a member'         => ['/integrity/v1/Members/12/Update', 'members:write'],
+    'recording consent'         => ['/integrity/v1/members/12/COMPLIANCE', 'members:write'],
+    'groups'                    => ['/integrity/v1/Groups', 'groups:read'],
+    'meetings'                  => ['/integrity/v1/MEETINGS', 'meetings:read'],
+    'positions'                 => ['/integrity/v1/Positions', 'positions:read'],
+    'intergroup meetings'       => ['/integrity/v1/Intergroup-Meetings', 'intergroup-meetings:read'],
+    'registering a group'       => ['/integrity/v1/intergroup-meetings/3/REGISTER-group', 'intergroup-meetings:write'],
+    'unregistering an officer'  => ['/integrity/v1/Intergroup-meetings/3/Unregister-Officer', 'intergroup-meetings:write'],
+]);
+
+it('lets a key with the scope use any casing of the route', function () {
+    $request = $this->createMockRequest(
+        ['_route' => '/integrity/v1/MEMBERS'],
+        ['Authorization' => 'Bearer int_' . str_repeat('a', 64)]
+    );
+
+    expect(($this->authorise)($request, ['members:read']))->toBeTrue();
+});
+
+it('refuses a limited key on a route with no scope of its own', function () {
+    // Unrecognised used to mean unrestricted, which is what turned a
+    // comparison that missed into an open door.
+    $request = $this->createMockRequest(
+        ['_route' => '/integrity/v1/something-new'],
+        ['Authorization' => 'Bearer int_' . str_repeat('a', 64)]
+    );
+
+    $result = ($this->authorise)($request, ['groups:read', 'members:read']);
+
+    expect($result)->toBeInstanceOf(\WP_Error::class)
+        ->and($result->get_error_code())->toEqual('insufficient_permissions');
+});
+
+it('gives every registered route a scope a limited key can hold', function () {
+    // The other half of refusing unrecognised routes: a real route left out
+    // of the check would lock every limited key out of it.
+    foreach (
+        [
+            [$this->groupController, ['getGroupsArgs']],
+            [$this->meetingController, ['getMeetingsArgs']],
+            [$this->positionController, ['getPositionsArgs']],
+            [$this->memberController, ['getMembersArgs', 'getUpdateMemberArgs', 'getCreateMemberArgs', 'getRecordComplianceArgs']],
+            [$this->intergroupMeetingController, [
+                'getIntergroupMeetingsArgs', 'getRegisterAttendeeArgs', 'getUnregisterAttendeeArgs',
+                'getRegisterOfficerArgs', 'getUnregisterOfficerArgs',
+            ]],
+        ] as [$mock, $methods]
+    ) {
+        foreach ($methods as $method) {
+            $mock->shouldReceive($method)->andReturn([]);
+        }
+    }
+    $this->controller->register();
+
+    $scopes = [
+        'groups:read', 'meetings:read', 'positions:read', 'members:read', 'members:write',
+        'intergroup-meetings:read', 'intergroup-meetings:write',
+    ];
+
+    foreach (WpState::$restRoutes as $registered) {
+        if ($registered['route'] === '/health') {
+            continue; // Public, and never judged.
+        }
+        $route = '/' . $registered['namespace'] . str_replace('(?P<id>\d+)', '12', $registered['route']);
+        $request = $this->createMockRequest(['_route' => $route], ['Authorization' => 'Bearer int_' . str_repeat('a', 64)]);
+
+        expect(($this->authorise)($request, $scopes))->toBeTrue("{$route} has no scope");
+    }
+});
+
 // ── Auth: transport ────────────────────────────────────────────────
 it('refuses a plain HTTP request in checkPermission', function () {
     $request = $this->createMockRequest([], ['Authorization' => 'Bearer int_' . str_repeat('a', 64)]);
@@ -508,7 +601,7 @@ it('allows a wildcard permission in checkPermission', function () {
 });
 
 // ── Permission mapping ─────────────────────────────────────────────
-it('maps each endpoint to the correct required permission', function (string $endpoint, ?string $expected) {
+it('maps each endpoint to the correct required permission', function (string $endpoint, string $expected) {
     // No setAccessible() call: a no-op since PHP 8.1 (this plugin's
     // floor) and deprecated as of 8.5.
     $method = (new \ReflectionClass(RestController::class))->getMethod('getRequiredPermission');
@@ -528,8 +621,9 @@ it('maps each endpoint to the correct required permission', function (string $en
     'intergroup-meetings read'    => ['/integrity/v1/intergroup-meetings', 'intergroup-meetings:read'],
     'intergroup-meetings register'   => ['/integrity/v1/intergroup-meetings/1/register-group', 'intergroup-meetings:write'],
     'intergroup-meetings unregister' => ['/integrity/v1/intergroup-meetings/1/unregister-group', 'intergroup-meetings:write'],
-    'health'                      => ['/integrity/v1/health', null],
-    'unknown'                     => ['/integrity/v1/unknown', null],
+    // Neither has a scope. /health is public and never reaches the check.
+    'health'                      => ['/integrity/v1/health', '*'],
+    'unknown'                     => ['/integrity/v1/unknown', '*'],
 ]);
 
 // ── Health check ───────────────────────────────────────────────────

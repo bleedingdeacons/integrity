@@ -54,6 +54,14 @@ it('redacts the parameters before logging them', function () {
     expect($result->get_error_code())->toBe('rest_invalid_param');
 });
 
+it('records a failure however the route is cased', function () {
+    $request = $this->createMockRequest(['_route' => '/INTEGRITY/v1/Members/Create']);
+
+    $this->auditLogger->shouldReceive('redact')->once()->andReturn([]);
+
+    $this->diagnostic->handle(validationDiagnosticError(), null, $request);
+});
+
 it('ignores a successful response', function () {
     $this->auditLogger->shouldNotReceive('redact');
 
