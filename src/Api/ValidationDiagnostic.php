@@ -61,7 +61,7 @@ final class ValidationDiagnostic
             return $response;
         }
 
-        if (strpos((string) $request->get_route(), '/integrity/') !== 0) {
+        if (stripos((string) $request->get_route(), '/integrity/') !== 0) {
             return $response;
         }
 

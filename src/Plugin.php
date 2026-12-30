@@ -222,7 +222,8 @@ class Plugin
     public static function addSecurityHeaders(): void
     {
         add_filter('rest_pre_serve_request', function ($served, $result, $request) {
-            $route = (string) $request->get_route();
+            // WordPress matches routes without regard to case, so this must too.
+            $route = strtolower((string) $request->get_route());
             if (strpos($route, '/integrity/') === 0 || $route === '/batch/v1') {
                 header('X-Content-Type-Options: nosniff');
                 header('X-Frame-Options: DENY');
