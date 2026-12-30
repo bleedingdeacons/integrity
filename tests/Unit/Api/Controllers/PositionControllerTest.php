@@ -12,7 +12,9 @@ use Mockery\MockInterface;
 use Unity\Core\Interfaces\Container;
 use Unity\Plugin as UnityPlugin;
 use Unity\Positions\Interfaces\Position;
+use Unity\Positions\Interfaces\PositionFinder;
 use Unity\Positions\Interfaces\PositionRepository;
+use Unity\Testing\Doubles\InMemoryPositionFinder;
 
 /*
  * Tests for PositionController's REST handlers.
@@ -47,11 +49,16 @@ beforeEach(function () {
 
     $container = Mockery::mock(Container::class);
     $container->shouldReceive('get')->with(PositionRepository::class)->andReturn($this->repo);
+    $this->finder = new InMemoryPositionFinder();
+    $container->shouldReceive('get')->with(PositionFinder::class)->andReturnUsing(fn () => $this->finder);
 
     UnityPlugin::setInstance(UnityPlugin::create($container));
 
+    $this->logged = [];
     $auditLogger = Mockery::mock(AuditLogger::class);
-    $auditLogger->shouldReceive('log');
+    $auditLogger->shouldReceive('log')->andReturnUsing(function (...$logged): void {
+        $this->logged[] = $logged[3];
+    });
 
     $this->controller = new PositionController($auditLogger);
 
@@ -69,8 +76,7 @@ afterEach(function () {
 });
 
 it('returns a paginated list of positions', function () {
-    $this->repo->shouldReceive('findAll')->once()->andReturn([positionDouble(1), positionDouble(2, 'Treasurer')]);
-    $this->repo->shouldReceive('count')->once()->andReturn(2);
+    $this->finder = new InMemoryPositionFinder([positionDouble(1), positionDouble(2, 'Treasurer')]);
 
     $response = $this->controller->getPositions(($this->makeRequest)());
 
@@ -83,8 +89,23 @@ it('returns a paginated list of positions', function () {
         ->and($data['meta']['total'])->toBe(2);
 });
 
+it('searches positions, and logs what it was asked by the API\'s own names', function () {
+    $this->finder = new InMemoryPositionFinder([positionDouble(1), positionDouble(2, 'Treasurer')]);
+
+    $body = $this->controller->getPositions(($this->makeRequest)(['search' => 'treas']))->get_data();
+    $this->controller->getPositions(($this->makeRequest)());
+
+    expect(array_column($body['data'], 'id'))->toBe([2])
+        ->and($body['meta']['total'])->toBe(1)
+        ->and($this->logged)->toBe([
+            ['per_page' => 100, 'page' => 1, 'search' => 'treas'],
+            ['per_page' => 100, 'page' => 1],
+        ]);
+});
+
 it('returns 500 when listing positions fails', function () {
-    $this->repo->shouldReceive('findAll')->andThrow(new \RuntimeException('boom'));
+    $this->finder = Mockery::mock(PositionFinder::class);
+    $this->finder->shouldReceive('find')->andThrow(new \RuntimeException('boom'));
 
     expect($this->controller->getPositions(($this->makeRequest)())->get_status())->toBe(500);
 });
@@ -105,8 +126,9 @@ it('returns 404 when the position is missing', function () {
 });
 
 it('batch-gets positions mapped by id and short-circuits on empty', function () {
-    expect($this->controller->batchGetPositions($this->repo, []))->toBe([]);
+    expect($this->controller->batchGetPositions($this->finder, []))->toBe([])
+        ->and($this->finder->asked)->toBe([]);
 
-    $this->repo->shouldReceive('findAll')->once()->andReturn([positionDouble(3), positionDouble(4)]);
-    expect(array_keys($this->controller->batchGetPositions($this->repo, [3, 4])))->toBe([3, 4]);
+    $finder = new InMemoryPositionFinder(array_map(positionDouble(...), [3, 4, 5]));
+    expect(array_keys($this->controller->batchGetPositions($finder, [3, 4])))->toBe([3, 4]);
 });

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Integrity\Tests\Unit\Api\Controllers;
 
+use Closure;
 use Integrity\Api\Controllers\ControllerTrait;
 use Integrity\Api\Controllers\GroupController;
 use Integrity\Api\Controllers\MeetingController;
@@ -13,17 +14,26 @@ use Integrity\Auth\AuditLogger;
 use Mockery;
 use Mockery\MockInterface;
 use Unity\Core\Interfaces\Container;
+use Unity\Core\Page;
+use Unity\Groups\Interfaces\GroupFinder;
 use Unity\Groups\Interfaces\GroupRepository;
-use Unity\Meetings\Interfaces\MeetingRepository;
+use Unity\Meetings\Interfaces\MeetingFinder;
 use Unity\Members\Interfaces\Member;
 use Unity\Members\Interfaces\MemberFactory;
+use Unity\Members\Interfaces\MemberFinder;
 use Unity\Members\Interfaces\MemberRepository;
 use Unity\Members\Interfaces\MemberRevisor;
+use Unity\Members\MemberQuery;
 use Unity\Members\PreferredContact;
 use Unity\Plugin as UnityPlugin;
-use Unity\Positions\Interfaces\PositionRepository;
+use Unity\Positions\Interfaces\PositionFinder;
 use Unity\PrivacyPolicies\Interfaces\PrivacyPolicy;
 use Unity\PrivacyPolicies\Interfaces\PrivacyPolicyRepository;
+use Unity\Testing\Doubles\FakeContainer;
+use Unity\Testing\Doubles\InMemoryGroupFinder;
+use Unity\Testing\Doubles\InMemoryMeetingFinder;
+use Unity\Testing\Doubles\InMemoryMemberFinder;
+use Unity\Testing\Doubles\InMemoryPositionFinder;
 
 /*
  * Tests for MemberController's write handlers (create / update) beyond the
@@ -109,7 +119,6 @@ function memberWriteMaskedKeyData(): array
 beforeEach(function () {
     $this->memberRepo = Mockery::mock(MemberRepository::class);
     $this->groupRepo = Mockery::mock(GroupRepository::class);
-    $this->positionRepo = Mockery::mock(PositionRepository::class);
     $this->revisor = Mockery::mock(MemberRevisor::class);
     $this->factory = Mockery::mock(MemberFactory::class);
     $this->policyRepo = Mockery::mock(PrivacyPolicyRepository::class);
@@ -117,11 +126,17 @@ beforeEach(function () {
     $container = Mockery::mock(Container::class);
     $container->shouldReceive('get')->with(MemberRepository::class)->andReturn($this->memberRepo)->byDefault();
     $container->shouldReceive('get')->with(GroupRepository::class)->andReturn($this->groupRepo)->byDefault();
-    $container->shouldReceive('get')->with(PositionRepository::class)->andReturn($this->positionRepo)->byDefault();
-    $container->shouldReceive('get')->with(MeetingRepository::class)->andReturn(Mockery::mock(MeetingRepository::class))->byDefault();
     $container->shouldReceive('get')->with(MemberRevisor::class)->andReturn($this->revisor)->byDefault();
     $container->shouldReceive('get')->with(MemberFactory::class)->andReturn($this->factory)->byDefault();
     $container->shouldReceive('get')->with(PrivacyPolicyRepository::class)->andReturn($this->policyRepo)->byDefault();
+
+    $this->memberFinder = new InMemoryMemberFinder();
+    $this->groupFinder = new InMemoryGroupFinder();
+    $this->positionFinder = new InMemoryPositionFinder();
+    $container->shouldReceive('get')->with(MemberFinder::class)->andReturnUsing(fn () => $this->memberFinder);
+    $container->shouldReceive('get')->with(GroupFinder::class)->andReturnUsing(fn () => $this->groupFinder);
+    $container->shouldReceive('get')->with(PositionFinder::class)->andReturnUsing(fn () => $this->positionFinder);
+    $container->shouldReceive('get')->with(MeetingFinder::class)->andReturn(new InMemoryMeetingFinder());
 
     UnityPlugin::setInstance(UnityPlugin::create($container));
 
@@ -162,7 +177,6 @@ describe('updateMember', function () {
 
     it('returns 422 for an invalid intergroup position', function () {
         $this->memberRepo->shouldReceive('findById')->with(1)->andReturn(memberWriteMemberDouble());
-        $this->positionRepo->shouldReceive('findAll')->andReturn([]);
 
         $r = $this->controller->updateMember(memberWriteRequest(['intergroup_position_id' => 77]));
         expect($r->get_status())->toBe(422);
@@ -313,7 +327,6 @@ describe('landline and preferred contact', function () {
 // ─── createMember ────────────────────────────────────────────────
 describe('createMember', function () {
     it('returns 422 for an invalid intergroup position', function () {
-        $this->positionRepo->shouldReceive('findAll')->andReturn([]);
         $r = $this->controller->createMember(memberWriteRequest(['anonymous_name' => 'Newbie', 'intergroup_position_id' => 77]));
         expect($r->get_status())->toBe(422);
     });
@@ -353,19 +366,20 @@ describe('createMember', function () {
 // ─── getMembers (filters + exception) ─────────────────────────────
 describe('getMembers', function () {
     it('applies search and home group filters', function () {
-        $this->memberRepo->shouldReceive('findAll')->andReturn([memberWriteMemberDouble()]);
-        $this->memberRepo->shouldReceive('count')->andReturn(1);
-        $this->groupRepo->shouldReceive('batchGetGroups')->never();
+        $this->memberFinder = new InMemoryMemberFinder([memberWriteMemberDouble()]);
 
         $r = $this->controller->getMembers(memberWriteRequest([
             'per_page' => 25, 'page' => 1, 'search' => 'Anon', 'home_group_id' => 3,
         ]));
 
-        expect($r->get_status())->toBe(200);
+        expect($r->get_status())->toBe(200)
+            ->and($this->memberFinder->asked)
+            ->toEqual([new MemberQuery(search: 'Anon', homeGroupId: 3, page: new Page(1, 25))]);
     });
 
     it('returns 500 on an exception', function () {
-        $this->memberRepo->shouldReceive('findAll')->andThrow(new \RuntimeException('boom'));
+        $this->memberFinder = Mockery::mock(MemberFinder::class);
+        $this->memberFinder->shouldReceive('find')->andThrow(new \RuntimeException('boom'));
         $r = $this->controller->getMembers(memberWriteRequest(['per_page' => 25, 'page' => 1]));
         expect($r->get_status())->toBe(500);
     });
@@ -432,3 +446,33 @@ describe('recordCompliance', function () {
         expect($r->get_status())->toBe(500);
     });
 });
+
+// ─── On a Unity with no finders ───────────────────────────────────
+it('answers 500 having saved nothing when Unity has no finders', function (string $write, Closure $request) {
+    // Not after saving: a client that retries a create would make a second member.
+    $this->memberRepo->shouldReceive('findById')->andReturn(memberWriteMemberDouble());
+    $this->revisor->allows(['revise' => memberWriteMemberDouble()]);
+    $this->factory->allows(['createNew' => memberWriteMemberDouble()]);
+    $written = [];
+    $this->memberRepo->shouldReceive('create')->andReturnUsing(function () use (&$written): int {
+        $written[] = 'create';
+        return 123;
+    });
+    $this->memberRepo->shouldReceive('save')->andReturnUsing(function () use (&$written): bool {
+        $written[] = 'save';
+        return true;
+    });
+    UnityPlugin::setInstance(UnityPlugin::create(new FakeContainer([
+        MemberRepository::class => $this->memberRepo,
+        MemberRevisor::class => $this->revisor,
+        MemberFactory::class => $this->factory,
+        PrivacyPolicyRepository::class => $this->policyRepo,
+    ])));
+
+    expect($this->controller->$write($request())->get_status())->toBe(500)
+        ->and($written)->toBe([]);
+})->with([
+    'update' => ['updateMember', fn () => memberWriteRequest(['anonymous_name' => 'Renamed'])],
+    'create' => ['createMember', fn () => memberWriteRequest(['anonymous_name' => 'Newbie'])],
+    'compliance' => ['recordCompliance', fn () => memberWriteComplianceRequest()],
+]);

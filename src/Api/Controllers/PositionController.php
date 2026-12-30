@@ -12,7 +12,9 @@ if (!defined('ABSPATH')) {
 use Integrity\Auth\AuditLogger;
 use Unity\Plugin;
 use Unity\Positions\Interfaces\Position;
+use Unity\Positions\Interfaces\PositionFinder;
 use Unity\Positions\Interfaces\PositionRepository;
+use Unity\Positions\PositionQuery;
 use WP_REST_Request;
 use WP_REST_Response;
 
@@ -66,24 +68,20 @@ class PositionController
 
         try {
             $container = Plugin::getContainer();
-            $positionRepo = $container->get(PositionRepository::class);
+            $positionFinder = $container->get(PositionFinder::class);
 
-            $args = [
-                'posts_per_page' => $request->get_param('per_page'),
-                'paged' => $request->get_param('page'),
-            ];
+            $query = new PositionQuery(
+                search: (string) $request->get_param('search'),
+                page: $this->pageAskedFor($request),
+            );
 
-            $search = $request->get_param('search');
-            if (!empty($search)) {
-                $args['s'] = $search;
-            }
-
-            $positions = $positionRepo->findAll($args);
-            $total = $positionRepo->count($args);
+            $positions = $positionFinder->find($query);
+            // Across all pages: count() takes no notice of the page.
+            $total = $positionFinder->count($query);
 
             $perPage = (int) $request->get_param('per_page');
 
-            $this->logRequest($keyData['api_key_id'], $request, $args, 200, $startTime);
+            $this->logRequest($keyData['api_key_id'], $request, $this->listParams($request, 'search'), 200, $startTime);
 
             return $this->paginatedResponse(
                 array_map([$this, 'transformPosition'], $positions),
@@ -149,22 +147,19 @@ class PositionController
     }
 
     /**
-     * Batch fetch positions by IDs using repository.
+     * Batch fetch positions by IDs.
      *
-     * @param PositionRepository $positionRepo
+     * @param PositionFinder $positionFinder
      * @param array<int> $positionIds
      * @return array<int, Position> Map of position ID to position object
      */
-    public function batchGetPositions(PositionRepository $positionRepo, array $positionIds): array
+    public function batchGetPositions(PositionFinder $positionFinder, array $positionIds): array
     {
         if (empty($positionIds)) {
             return [];
         }
 
-        $positions = $positionRepo->findAll([
-            'post__in' => $positionIds,
-            'posts_per_page' => -1,
-        ]);
+        $positions = $positionFinder->find(new PositionQuery(ids: $positionIds));
 
         $positionMap = [];
         foreach ($positions as $position) {

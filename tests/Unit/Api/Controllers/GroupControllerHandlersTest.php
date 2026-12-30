@@ -11,7 +11,9 @@ use Mockery;
 use Mockery\MockInterface;
 use Unity\Core\Interfaces\Container;
 use Unity\Groups\Interfaces\Group;
+use Unity\Groups\Interfaces\GroupFinder;
 use Unity\Groups\Interfaces\GroupRepository;
+use Unity\Testing\Doubles\InMemoryGroupFinder;
 use Unity\Plugin as UnityPlugin;
 
 /*
@@ -28,7 +30,7 @@ use Unity\Plugin as UnityPlugin;
 covers(GroupController::class, ControllerTrait::class);
 
 /** @return Group&MockInterface */
-function handlersGroupDouble(int $id = 1, string $title = 'Tuesday Group')
+function handlersGroupDouble(int $id = 1, string $title = 'Tuesday Group', int $district = 42)
 {
     $g = Mockery::mock(Group::class);
     $g->shouldReceive('getId')->andReturn($id);
@@ -39,7 +41,7 @@ function handlersGroupDouble(int $id = 1, string $title = 'Tuesday Group')
     $g->shouldReceive('getWebsite')->andReturn('https://example.com');
     $g->shouldReceive('getLink')->andReturn('/group/1');
     $g->shouldReceive('getGroupNotes')->andReturn('Notes');
-    $g->shouldReceive('getDistrictId')->andReturn(42);
+    $g->shouldReceive('getDistrictId')->andReturn($district);
     $g->shouldReceive('getLastContact')->andReturn('2024-01-01');
     $g->shouldReceive('getMeetings')->andReturn([]);
     $g->shouldReceive('getContacts')->andReturn([]);
@@ -56,6 +58,8 @@ beforeEach(function () {
 
     $container = Mockery::mock(Container::class);
     $container->shouldReceive('get')->with(GroupRepository::class)->andReturn($this->repo);
+    $this->finder = new InMemoryGroupFinder();
+    $container->shouldReceive('get')->with(GroupFinder::class)->andReturnUsing(fn () => $this->finder);
 
     UnityPlugin::setInstance(UnityPlugin::create($container));
 
@@ -80,8 +84,7 @@ afterEach(function () {
 });
 
 it('returns a paginated list of groups', function () {
-    $this->repo->shouldReceive('findAll')->once()->andReturn([handlersGroupDouble(1), handlersGroupDouble(2, 'Thursday')]);
-    $this->repo->shouldReceive('count')->once()->andReturn(2);
+    $this->finder = new InMemoryGroupFinder([handlersGroupDouble(1), handlersGroupDouble(2, 'Thursday')]);
 
     $response = $this->controller->getGroups(($this->makeRequest)());
 
@@ -93,18 +96,25 @@ it('returns a paginated list of groups', function () {
         ->and($data['meta']['total'])->toBe(2);
 });
 
-it('filters groups by district', function () {
-    $this->repo->shouldReceive('findAll')->once()->andReturn([handlersGroupDouble()]);
-    $this->repo->shouldReceive('count')->once()->andReturn(1);
+it('filters groups by district and name, a page at a time', function () {
+    $this->finder = new InMemoryGroupFinder([
+        handlersGroupDouble(1, 'Tuesday Early'),
+        handlersGroupDouble(2, 'Tuesday Late'),
+        handlersGroupDouble(3, 'Tuesday Late', 7),
+        handlersGroupDouble(4, 'Friday'),
+    ]);
 
-    $response = $this->controller->getGroups(($this->makeRequest)(['district_id' => 42]));
+    $body = $this->controller->getGroups(($this->makeRequest)([
+        'district_id' => 42, 'search' => 'tuesday', 'page' => 2, 'per_page' => 1,
+    ]))->get_data();
 
-    expect($response->get_status())->toBe(200)
-        ->and($response->get_data()['meta']['total'])->toBe(1);
+    expect(array_column($body['data'], 'id'))->toBe([2])
+        ->and($body['meta']['total'])->toBe(2);
 });
 
 it('returns 500 when listing groups fails', function () {
-    $this->repo->shouldReceive('findAll')->andThrow(new \RuntimeException('boom'));
+    $this->finder = Mockery::mock(GroupFinder::class);
+    $this->finder->shouldReceive('find')->andThrow(new \RuntimeException('boom'));
 
     expect($this->controller->getGroups(($this->makeRequest)())->get_status())->toBe(500);
 });
@@ -125,8 +135,9 @@ it('returns 404 when the group is missing', function () {
 });
 
 it('batch-gets groups mapped by id and short-circuits on empty', function () {
-    expect($this->controller->batchGetGroups($this->repo, []))->toBe([]);
+    expect($this->controller->batchGetGroups($this->finder, []))->toBe([])
+        ->and($this->finder->asked)->toBe([]);
 
-    $this->repo->shouldReceive('findAll')->once()->andReturn([handlersGroupDouble(3), handlersGroupDouble(4)]);
-    expect(array_keys($this->controller->batchGetGroups($this->repo, [3, 4])))->toBe([3, 4]);
+    $finder = new InMemoryGroupFinder(array_map(handlersGroupDouble(...), [3, 4, 5]));
+    expect(array_keys($this->controller->batchGetGroups($finder, [3, 4])))->toBe([3, 4]);
 });

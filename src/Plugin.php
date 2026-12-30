@@ -24,6 +24,11 @@ use Integrity\Auth\RateLimiter;
 use Psr\Container\ContainerInterface;
 use RuntimeException;
 use Unity\Core\Interfaces\Container;
+use Unity\Groups\Interfaces\GroupFinder;
+use Unity\IntergroupMeetings\Interfaces\IntergroupMeetingFinder;
+use Unity\Meetings\Interfaces\MeetingFinder;
+use Unity\Members\Interfaces\MemberFinder;
+use Unity\Positions\Interfaces\PositionFinder;
 
 use function add_action;
 use function add_filter;
@@ -61,6 +66,7 @@ class Plugin
         self::$container = $unityContainer;
         self::registerServices($unityContainer);
         self::$initialized = true;
+        self::reportMissingFinders($unityContainer);
 
         // Register REST API routes (must resolve the instance so hooks are registered).
         // Resolved through getContainer() rather than the property because this
@@ -85,6 +91,34 @@ class Plugin
         add_action('rest_api_init', [self::class, 'addSecurityHeaders']);
 
         self::logDebug('Initialised', ['version' => defined('INTEGRITY_VERSION') ? INTEGRITY_VERSION : 'unknown']);
+    }
+
+    /**
+     * Say so when a list cannot be answered.
+     *
+     * The routes stay either way. Until the site is updated the lists answer
+     * 500, and so does everything about members, before anything is saved;
+     * recording attendance still works.
+     */
+    private static function reportMissingFinders(Container $container): void
+    {
+        $missing = array_values(array_filter(
+            [GroupFinder::class, MeetingFinder::class, PositionFinder::class, MemberFinder::class, IntergroupMeetingFinder::class],
+            static fn (string $finder): bool => !$container->has($finder)
+        ));
+        if ($missing === []) {
+            return;
+        }
+
+        self::logError('Integrity: Unity cannot answer lists. Update Unity and TSML for Unity.', ['missing' => $missing]);
+
+        add_action('admin_notices', static function (): void {
+            if (current_user_can('manage_options')) {
+                echo '<div class="notice notice-error"><p><strong>Integrity:</strong> '
+                    . esc_html__('The API cannot list records with the installed versions of Unity and TSML for Unity. Please update both.', 'integrity')
+                    . '</p></div>';
+            }
+        });
     }
 
     /**

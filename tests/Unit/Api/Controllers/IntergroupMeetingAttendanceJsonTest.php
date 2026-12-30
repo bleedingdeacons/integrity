@@ -14,6 +14,7 @@ use Unity\Groups\Interfaces\Group;
 use Unity\Groups\Interfaces\GroupRepository;
 use Unity\Groups\Interfaces\GroupViewFactory;
 use Unity\IntergroupMeetings\Interfaces\IntergroupMeeting;
+use Unity\IntergroupMeetings\Interfaces\IntergroupMeetingFinder;
 use Unity\IntergroupMeetings\Interfaces\IntergroupMeetingGroupAttendance;
 use Unity\IntergroupMeetings\Interfaces\IntergroupMeetingGroupAttendanceFactory;
 use Unity\IntergroupMeetings\Interfaces\IntergroupMeetingGroupAttendanceRepository;
@@ -22,9 +23,12 @@ use Unity\IntergroupMeetings\Interfaces\IntergroupMeetingOfficerAttendanceFactor
 use Unity\IntergroupMeetings\Interfaces\IntergroupMeetingOfficerAttendanceRepository;
 use Unity\IntergroupMeetings\Interfaces\IntergroupMeetingRepository;
 use Unity\Members\Interfaces\Member;
+use Unity\Members\Interfaces\MemberFinder;
 use Unity\Members\Interfaces\MemberRepository;
 use Unity\Plugin as UnityPlugin;
 use Unity\Positions\Interfaces\PositionViewFactory;
+use Unity\Testing\Doubles\InMemoryIntergroupMeetingFinder;
+use Unity\Testing\Doubles\InMemoryMemberFinder;
 
 /*
  * The exact JSON the attendance endpoints answer with.
@@ -73,7 +77,7 @@ beforeEach(function () {
     $member = Mockery::mock(Member::class);
     $member->allows(['getHomeGroup' => 10, 'getIntergroupPosition' => 5, 'getId' => 20]);
     $members = Mockery::mock(MemberRepository::class);
-    $members->allows(['findById' => $member, 'findAll' => []]);
+    $members->allows(['findById' => $member]);
 
     $this->groupAttendance = Mockery::mock(IntergroupMeetingGroupAttendanceRepository::class);
     $this->groupAttendance->shouldReceive('existsFor')->andReturn(false)->byDefault();
@@ -100,6 +104,8 @@ beforeEach(function () {
 
     $services = [
         IntergroupMeetingRepository::class => $this->meetings,
+        IntergroupMeetingFinder::class => new InMemoryIntergroupMeetingFinder([$this->meeting]),
+        MemberFinder::class => new InMemoryMemberFinder(),
         GroupRepository::class => $groups,
         MemberRepository::class => $members,
         IntergroupMeetingGroupAttendanceRepository::class => $this->groupAttendance,
@@ -163,8 +169,6 @@ it('answers with one meeting and who attended', function () {
 });
 
 it('answers with a page of meetings and who attended', function () {
-    $this->meetings->allows(['findAll' => [$this->meeting], 'count' => 1]);
-
     $response = $this->controller->getIntergroupMeetings($this->request);
 
     expect($response->get_status())->toBe(200)
