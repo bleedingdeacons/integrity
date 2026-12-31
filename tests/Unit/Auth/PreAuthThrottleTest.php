@@ -88,3 +88,41 @@ it('does not store the client IP in the clear', function () {
     $keys = array_keys(WpState::$transients);
     expect($keys[0])->not->toContain($ip);
 });
+
+/*
+ * Without an object cache the database does the counting.
+ */
+describe('without an object cache', function () {
+    beforeEach(function () {
+        $GLOBALS['no_object_cache'] = true;
+        $this->realWpdb = $GLOBALS['wpdb'] ?? null;
+        $this->db = new \BleedingDeacons\WpMocks\Doubles\FakeWpdb();
+        $GLOBALS['wpdb'] = $this->db;
+    });
+
+    afterEach(function () {
+        unset($GLOBALS['no_object_cache']);
+        $GLOBALS['wpdb'] = $this->realWpdb;
+    });
+
+    it('has the database add to the count', function () {
+        $this->throttle->penalise('203.0.113.7');
+
+        expect($this->db->queries)->toHaveCount(1)
+            ->and($this->db->lastQuery())->toContain("'_transient_integrity_preauth_", 'LAST_INSERT_ID(option_value + 1)')
+            ->and(array_key_first(WpState::$options))->toStartWith('_transient_timeout_integrity_preauth_');
+    });
+
+    // A batch checks and counts several calls in one request.
+    it('forgets what this request had read of the count', function () {
+        $this->throttle->penalise('203.0.113.7');
+        $name = str_replace('_transient_timeout_', '_transient_', (string) array_key_first(WpState::$options));
+        wp_cache_set($name, '1', 'options');
+        wp_cache_set('notoptions', [$name => true, 'other' => true], 'options');
+
+        $this->throttle->penalise('203.0.113.7');
+
+        expect(wp_cache_get($name, 'options'))->toBeFalse()
+            ->and(wp_cache_get('notoptions', 'options'))->toBe(['other' => true]);
+    });
+});
